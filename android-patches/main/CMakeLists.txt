@@ -534,6 +534,7 @@ set(SRC_FILES
   ${SRC}/app/ui/tabs.cpp
   ${SRC}/app/ui/timeline.cpp
   ${SRC}/app/ui/toolbar.cpp
+  ${SRC}/app/ui/mobile_bar.cpp
   ${SRC}/app/ui/touch_bar.cpp
   ${SRC}/app/ui/user_data_popup.cpp
   ${SRC}/app/ui/workspace.cpp

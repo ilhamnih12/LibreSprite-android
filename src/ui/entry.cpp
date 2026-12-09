@@ -204,6 +204,7 @@ bool Entry::onProcessMessage(Message* msg)
 
     case kFocusEnterMessage: {
       m_got_focus_message = true;
+#if !defined(ANDROID)
       View* view = View::getView(this);
       gfx::Rect rect = view ? view->viewportBounds() : bounds();
       int scale = 2*guiscale();
@@ -213,6 +214,7 @@ bool Entry::onProcessMessage(Message* msg)
       rect.w *= scale;
       if (!isReadOnly() && showsKeyboard())
           she::set_input_rect(rect);
+#endif
 
       m_timer.start();
 
@@ -342,6 +344,18 @@ bool Entry::onProcessMessage(Message* msg)
 
     case kMouseDownMessage:
       captureMouse();
+#if defined(ANDROID)
+      if (!isReadOnly() && showsKeyboard()) {
+        View* view = View::getView(this);
+        gfx::Rect rect = view ? view->viewportBounds() : bounds();
+        int scale = 2*guiscale();
+        rect.x *= scale;
+        rect.y *= scale;
+        rect.h *= scale;
+        rect.w *= scale;
+        she::set_input_rect(rect);
+      }
+#endif
 
     case kMouseMoveMessage:
       if (hasCapture()) {
@@ -463,6 +477,9 @@ void Entry::onSizeHint(SizeHintEvent& ev)
   int h =
     + font()->height()
     + border().height();
+#if defined(ANDROID)
+  h = MAX(h, 20 * guiscale());
+#endif
 
   ev.setSizeHint(w, h);
 }

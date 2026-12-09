@@ -74,6 +74,10 @@ namespace app {
     // when the visibility of the dialog changes.
     void setPaletteEditorButtonState(bool state);
 
+#if defined(ANDROID)
+    void setBottomDrawerMode(bool bottomDrawer);
+#endif
+
     // ContextObserver impl
     void onActiveSiteChange(const doc::Site& site) override;
 

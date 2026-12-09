@@ -25,6 +25,7 @@
 #include "app/ui_context.h"
 #include "base/bind.h"
 #include "base/exception.h"
+#include "ui/button.h"
 #include "ui/label.h"
 #include "ui/resize_event.h"
 #include "ui/splitter.h"
@@ -52,10 +53,36 @@ HomeView::HomeView()
   recoverSprites()->Click.connect(base::Bind(&HomeView::onRecoverSprites, this));
 
 #if defined(ANDROID)
-  int pad = 4 * guiscale();
-  newFile()->setBorder(gfx::Border(pad, pad, pad, pad));
-  openFile()->setBorder(gfx::Border(pad, pad, pad, pad));
-  recoverSprites()->setBorder(gfx::Border(pad, pad, pad, pad));
+  headerPlaceholder()->setVisible(false);
+
+  m_mobileHeroBox = new VBox();
+  m_mobileHeroBox->setBorder(gfx::Border(6 * guiscale(), 6 * guiscale(), 6 * guiscale(), 2 * guiscale()));
+  m_mobileHeroBox->setChildSpacing(6 * guiscale());
+
+  HBox* primaryRow = new HBox();
+  primaryRow->setChildSpacing(6 * guiscale());
+
+  m_mobileNewBtn = new Button("+ Buat Kanvas Baru");
+  m_mobileNewBtn->setExpansive(true);
+  m_mobileNewBtn->setMinSize(gfx::Size(80 * guiscale(), 28 * guiscale()));
+  m_mobileNewBtn->Click.connect(base::Bind(&HomeView::onNewFile, this));
+
+  m_mobileOpenBtn = new Button("Buka File Sprite...");
+  m_mobileOpenBtn->setExpansive(true);
+  m_mobileOpenBtn->setMinSize(gfx::Size(80 * guiscale(), 28 * guiscale()));
+  m_mobileOpenBtn->Click.connect(base::Bind(&HomeView::onOpenFile, this));
+
+  primaryRow->addChild(m_mobileNewBtn);
+  primaryRow->addChild(m_mobileOpenBtn);
+  m_mobileHeroBox->addChild(primaryRow);
+
+  m_mobileRecoverBtn = new Button("Pulihkan Sprite (Data Recovery)...");
+  m_mobileRecoverBtn->setMinSize(gfx::Size(80 * guiscale(), 24 * guiscale()));
+  m_mobileRecoverBtn->setVisible(false);
+  m_mobileRecoverBtn->Click.connect(base::Bind(&HomeView::onRecoverSprites, this));
+  m_mobileHeroBox->addChild(m_mobileRecoverBtn);
+
+  insertChild(0, m_mobileHeroBox);
 #endif
 
   filesView()->attachToView(m_files);
@@ -76,7 +103,12 @@ HomeView::~HomeView()
 void HomeView::showDataRecovery(crash::DataRecovery* dataRecovery)
 {
   m_dataRecovery = dataRecovery;
+#if defined(ANDROID)
+  if (m_mobileRecoverBtn)
+    m_mobileRecoverBtn->setVisible(true);
+#else
   recoverSpritesPlaceholder()->setVisible(true);
+#endif
 }
 
 std::string HomeView::getTabText()
@@ -127,12 +159,8 @@ void HomeView::onResize(ui::ResizeEvent& ev)
   int scale = ui::guiscale();
 
 #if defined(ANDROID)
-  // Always keep New File / Open File accessible on smartphones even in short
-  // landscape heights; hide only the large splash banner & logo when compact!
-  headerPlaceholder()->setVisible(h > 90 * scale);
-  splash()->setVisible(w >= 460 * scale && h >= 220 * scale);
-  logoIcon()->setVisible(h >= 170 * scale);
-  foldersPlaceholder()->setVisible(h > 130 * scale && w > 200 * scale);
+  headerPlaceholder()->setVisible(false);
+  foldersPlaceholder()->setVisible(h > 150 * scale);
   recentSplitter()->setAlign((h > w || w < 420 * scale) ? ui::VERTICAL : ui::HORIZONTAL);
 #else
   headerPlaceholder()->setVisible(h > 200 * scale);
@@ -154,6 +182,10 @@ void HomeView::onRecoverSprites()
     m_dataRecoveryView->Empty.connect(
       [this]{
         recoverSpritesPlaceholder()->setVisible(false);
+#if defined(ANDROID)
+        if (m_mobileRecoverBtn)
+          m_mobileRecoverBtn->setVisible(false);
+#endif
         layout();
       });
   }

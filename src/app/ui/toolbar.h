@@ -46,6 +46,11 @@ namespace app {
     void openTipWindow(tools::ToolGroup* tool_group, tools::Tool* tool);
     void closeTipWindow();
 
+#if defined(ANDROID)
+    void setHorizontalMode(bool horizontal);
+    bool isHorizontalMode() const { return m_horizontalMode; }
+#endif
+
   protected:
     bool onProcessMessage(ui::Message* msg) override;
     void onSizeHint(ui::SizeHintEvent& ev) override;
@@ -88,6 +93,9 @@ namespace app {
 
     ui::Timer m_tipTimer;
     bool m_tipOpened;
+#if defined(ANDROID)
+    bool m_horizontalMode = true;
+#endif
 
     base::Connection m_closeConn;
   };

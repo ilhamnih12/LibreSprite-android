@@ -15,8 +15,10 @@
 #include "ui/menu.h"
 #include "ui/ui.h"
 
-#include <iostream>
+#include <algorithm>
 #include <cctype>
+#include <iostream>
+#include <vector>
 
 static const int kTimeoutToOpenSubmenu = 250;
 
@@ -318,7 +320,77 @@ void Menu::onResize(ResizeEvent& ev)
   setBoundsQuietly(ev.bounds());
 
   Rect cpos = childrenBounds();
-  bool isBar = (parent()->type() == kMenuBarWidget);
+  bool isBar = (parent() && parent()->type() == kMenuBarWidget);
+
+#if defined(ANDROID)
+  if (isBar) {
+    int n = int(children().size());
+    if (n <= 0)
+      return;
+    int cols = (cpos.w < 380 * guiscale()) ? std::min(4, n) : n;
+    int rowH = 22 * guiscale();
+    int idx = 0;
+    for (auto child : children()) {
+      int col = idx % cols;
+      int row = idx / cols;
+      int x1 = cpos.x + (col * cpos.w) / cols;
+      int x2 = cpos.x + ((col + 1) * cpos.w) / cols;
+      child->setBounds(Rect(x1, cpos.y + row * rowH, x2 - x1, rowH));
+      ++idx;
+    }
+    return;
+  }
+  else {
+    int maxColH = std::max(100 * guiscale(), ui::display_h() - 16 * guiscale());
+    int colGap = 2 * guiscale();
+    std::vector<int> colWidths;
+    int curW = 0, curH = 0;
+    for (auto child : children()) {
+      Size req = child->sizeHint();
+      if (curH > 0 && curH + req.h > maxColH) {
+        colWidths.push_back(curW);
+        curW = 0;
+        curH = 0;
+      }
+      curW = MAX(curW, req.w);
+      curH += req.h;
+    }
+    if (curW > 0 || colWidths.empty())
+      colWidths.push_back(curW);
+
+    int totalNeedW = 0;
+    for (size_t i = 0; i < colWidths.size(); ++i)
+      totalNeedW += colWidths[i] + (i + 1 < colWidths.size() ? colGap : 0);
+
+    if (totalNeedW > cpos.w && totalNeedW > 0 && cpos.w > 0) {
+      int availColsW = std::max(int(colWidths.size()), cpos.w - int(colWidths.size() - 1) * colGap);
+      int sumW = totalNeedW - int(colWidths.size() - 1) * colGap;
+      for (size_t i = 0; i < colWidths.size(); ++i)
+        colWidths[i] = std::max(24 * guiscale(), colWidths[i] * availColsW / std::max(1, sumW));
+    }
+    else if (colWidths.size() == 1 && cpos.w > colWidths[0]) {
+      colWidths[0] = cpos.w;
+    }
+
+    size_t colIdx = 0;
+    int colX = cpos.x;
+    int colY = cpos.y;
+    curH = 0;
+    for (auto child : children()) {
+      Size req = child->sizeHint();
+      if (curH > 0 && curH + req.h > maxColH && colIdx + 1 < colWidths.size()) {
+        colX += colWidths[colIdx] + colGap;
+        ++colIdx;
+        colY = cpos.y;
+        curH = 0;
+      }
+      child->setBounds(Rect(colX, colY, colWidths[colIdx], req.h));
+      colY += req.h;
+      curH += req.h;
+    }
+    return;
+  }
+#endif
 
   for (auto child : children()) {
     Size reqSize = child->sizeHint();
@@ -341,6 +413,44 @@ void Menu::onSizeHint(SizeHintEvent& ev)
 {
   Size size(0, 0);
   Size reqSize;
+
+#if defined(ANDROID)
+  bool isBar = (parent() && parent()->type() == kMenuBarWidget);
+  if (isBar) {
+    int n = int(children().size());
+    int dispW = std::max(120 * guiscale(), ui::display_w());
+    int cols = (dispW < 380 * guiscale()) ? std::min(4, std::max(1, n)) : std::max(1, n);
+    int rows = (n + cols - 1) / cols;
+    int rowH = 22 * guiscale();
+    for (auto child : children())
+      rowH = MAX(rowH, child->sizeHint().h);
+    ev.setSizeHint(Size(dispW, rows * rowH + border().height()));
+    return;
+  }
+  else {
+    int maxColH = std::max(100 * guiscale(), ui::display_h() - 16 * guiscale());
+    int colGap = 2 * guiscale();
+    int curW = 0, curH = 0, totalW = 0, maxH = 0;
+    for (auto child : children()) {
+      reqSize = child->sizeHint();
+      if (curH > 0 && curH + reqSize.h > maxColH) {
+        totalW += curW + colGap;
+        maxH = MAX(maxH, curH);
+        curW = 0;
+        curH = 0;
+      }
+      curW = MAX(curW, reqSize.w);
+      curH += reqSize.h;
+    }
+    totalW += curW;
+    maxH = MAX(maxH, curH);
+    int maxAllowedW = std::max(80 * guiscale(), ui::display_w() - 8 * guiscale());
+    size.w = MIN(totalW + border().width(), maxAllowedW);
+    size.h = MIN(maxH + border().height(), std::max(80 * guiscale(), ui::display_h() - 8 * guiscale()));
+    ev.setSizeHint(size);
+    return;
+  }
+#endif
 
   UI_FOREACH_WIDGET_WITH_END(children(), it, end) {
     reqSize = (*it)->sizeHint();
@@ -739,8 +849,8 @@ bool MenuItem::onProcessMessage(Message* msg)
         Rect pos = window->bounds();
 
         if (inBar()) {
-          pos.x = MID(0, bounds().x, ui::display_w()-pos.w);
-          pos.y = MAX(0, bounds().y2());
+          pos.x = MID(0, bounds().x, std::max(0, ui::display_w()-pos.w));
+          pos.y = MID(0, bounds().y2(), std::max(0, ui::display_h()-pos.h));
         }
         else {
           int x_left = old_pos.x - pos.w;

@@ -31,6 +31,7 @@
 #include "app/ui/button_set.h"
 #include "app/ui/color_button.h"
 #include "app/ui/icon_button.h"
+#include "app/ui/main_window.h"
 #include "app/ui/skin/button_icon_impl.h"
 #include "app/ui/skin/skin_theme.h"
 #include "app/ui/skin/style.h"
@@ -1396,17 +1397,109 @@ private:
 };
 
 
+#if defined(ANDROID)
+namespace {
+
+static void flowWrapWidgets(ui::Widget* container, int availW,
+                            bool doPlace, gfx::Size* outSize)
+{
+  const gfx::Border b = container->border();
+  const int gapX = std::max(3 * ui::guiscale(), container->childSpacing());
+  const int gapY = 3 * ui::guiscale();
+  const int minRowH = 22 * ui::guiscale();
+
+  gfx::Rect inner = doPlace ? container->childrenBounds()
+                            : gfx::Rect(b.left(), b.top(), std::max(60 * ui::guiscale(), availW - b.width()), 0);
+  int maxLineW = std::max(40 * ui::guiscale(), inner.w);
+
+  struct Item {
+    ui::Widget* w;
+    gfx::Size sz;
+  };
+  std::vector<Item> rowItems;
+  int curX = 0;
+  int curY = 0;
+  int rowH = 0;
+  int usedMaxW = 0;
+
+  auto flushRow = [&]() {
+    if (rowItems.empty())
+      return;
+    int h = std::max(rowH, minRowH);
+    if (doPlace) {
+      int x = inner.x;
+      for (const auto& it : rowItems) {
+        int itemH = std::min(h, std::max(it.sz.h, h - 2 * ui::guiscale()));
+        int itemY = inner.y + curY + (h - itemH) / 2;
+        it.w->setBounds(gfx::Rect(x, itemY, it.sz.w, itemH));
+        x += it.sz.w + gapX;
+      }
+    }
+    usedMaxW = std::max(usedMaxW, curX);
+    curY += h + gapY;
+    curX = 0;
+    rowH = 0;
+    rowItems.clear();
+  };
+
+  for (auto* child : container->children()) {
+    if (!child->isVisible() || child->hasFlags(ui::DECORATIVE))
+      continue;
+    gfx::Size req = child->sizeHint();
+    req.w = std::min(req.w, maxLineW);
+    if (!rowItems.empty() && curX + gapX + req.w > maxLineW) {
+      flushRow();
+    }
+    if (!rowItems.empty())
+      curX += gapX;
+    rowItems.push_back({ child, req });
+    curX += req.w;
+    rowH = std::max(rowH, req.h);
+  }
+  flushRow();
+
+  int totalH = (curY > 0 ? curY - gapY : minRowH) + b.height();
+  if (outSize)
+    *outSize = gfx::Size(usedMaxW + b.width(), totalH);
+}
+
+class MobileWrapHBox : public ui::HBox {
+protected:
+  void onSizeHint(ui::SizeHintEvent& ev) override {
+    int availW = std::max(80 * ui::guiscale(), ui::display_w() - 8 * ui::guiscale());
+    gfx::Size sz;
+    flowWrapWidgets(this, availW, false, &sz);
+    ev.setSizeHint(sz);
+  }
+  void onResize(ui::ResizeEvent& ev) override {
+    setBoundsQuietly(ev.bounds());
+    flowWrapWidgets(this, ev.bounds().w, true, nullptr);
+  }
+};
+
+} // anonymous namespace
+#endif
+
 ContextBar::ContextBar()
   : Box(HORIZONTAL)
 {
   gfx::Border border = this->border();
+#if defined(ANDROID)
+  border = gfx::Border(4*guiscale(), 3*guiscale(), 4*guiscale(), 3*guiscale());
+  setChildSpacing(4*guiscale());
+#else
   border.bottom(2*guiscale());
+#endif
   setBorder(border);
 
   SkinTheme* theme = static_cast<SkinTheme*>(this->theme());
   setBgColor(theme->colors.workspace());
 
+#if defined(ANDROID)
+  addChild(m_selectionOptionsBox = new MobileWrapHBox());
+#else
   addChild(m_selectionOptionsBox = new HBox());
+#endif
   m_selectionOptionsBox->addChild(m_dropPixels = new DropPixelsField());
   m_selectionOptionsBox->addChild(m_selectionMode = new SelectionModeField);
   m_selectionOptionsBox->addChild(m_transparentColor = new TransparentColorField(this));
@@ -1510,8 +1603,23 @@ ContextBar::~ContextBar()
 
 void ContextBar::onSizeHint(SizeHintEvent& ev)
 {
+#if defined(ANDROID)
+  int availW = (bounds().w > 40 * guiscale()) ? bounds().w : ui::display_w();
+  gfx::Size sz;
+  flowWrapWidgets(this, availW, false, &sz);
+  ev.setSizeHint(gfx::Size(0, std::max(24 * guiscale(), sz.h)));
+#else
   ev.setSizeHint(gfx::Size(0, 18*guiscale())); // TODO calculate height
+#endif
 }
+
+#if defined(ANDROID)
+void ContextBar::onResize(ui::ResizeEvent& ev)
+{
+  setBoundsQuietly(ev.bounds());
+  flowWrapWidgets(this, ev.bounds().w, true, nullptr);
+}
+#endif
 
 void ContextBar::onToolSetOpacity(const int& newOpacity)
 {
@@ -1751,6 +1859,20 @@ void ContextBar::updateForTool(tools::Tool* tool)
   if (updateShade)
     m_inkShades->updateShadeFromColorBarPicks();
 
+#if defined(ANDROID)
+  if (App::instance() && App::instance()->mainWindow()) {
+    MainWindow* mw = App::instance()->mainWindow();
+    if (!mw->isMobileContextBarEnabled() && isVisible()) {
+      setVisible(false);
+      if (parent())
+        parent()->setVisible(false);
+    }
+    if (window()) {
+      window()->layout();
+      return;
+    }
+  }
+#endif
   layout();
 }
 
@@ -1764,7 +1886,16 @@ void ContextBar::updateForMovingPixels()
   m_dropPixels->deselectItems();
   m_dropPixels->setVisible(true);
   m_selectionMode->setVisible(false);
-  layout();
+#if defined(ANDROID)
+  if (!isVisible())
+    setVisible(true);
+  if (parent() && !parent()->isVisible())
+    parent()->setVisible(true);
+  if (window())
+    window()->layout();
+  else
+#endif
+    layout();
 }
 
 void ContextBar::updateForSelectingBox(const std::string& text)
@@ -1775,7 +1906,16 @@ void ContextBar::updateForSelectingBox(const std::string& text)
   updateForTool(nullptr);
   m_selectBoxHelp->setText(text);
   m_selectBoxHelp->setVisible(true);
-  layout();
+#if defined(ANDROID)
+  if (!isVisible())
+    setVisible(true);
+  if (parent() && !parent()->isVisible())
+    parent()->setVisible(true);
+  if (window())
+    window()->layout();
+  else
+#endif
+    layout();
 }
 
 void ContextBar::updateToolLoopModifiersIndicators(tools::ToolLoopModifiers modifiers)

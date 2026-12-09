@@ -26,10 +26,13 @@ namespace app {
   class HomeView;
   class INotificationDelegate;
   class MainMenuBar;
+  class MobileBottomBar;
+  class MobileTopBar;
   class Notifications;
   class PreviewEditorWindow;
   class StatusBar;
   class Timeline;
+  class ToolBar;
   class Workspace;
   class WorkspaceTabs;
 
@@ -77,9 +80,14 @@ namespace app {
     void toggleColorBar();
     void toggleToolBar();
     void toggleMobileFocusMode();
+    void toggleMobileMenuBar();
+    void toggleMobileContextBar();
+    void toggleMobileColorDrawer();
+    void toggleMobileTimelineDrawer();
     bool isColorBarVisible() const;
     bool isToolBarVisible() const;
     bool isMobileFocusMode() const { return m_mobileFocusMode; }
+    bool isMobileContextBarEnabled() const { return m_mobileContextVisible; }
     void onDisplayResize();
 
     void showDataRecovery(crash::DataRecovery* dataRecovery);
@@ -112,7 +120,7 @@ namespace app {
     StatusBar* m_statusBar;
     ColorBar* m_colorBar;
     std::shared_ptr<TouchBar> m_touchBar;
-    ui::Widget* m_toolBar;
+    ToolBar* m_toolBar;
     WorkspaceTabs* m_tabsBar;
     Mode m_mode;
     Timeline* m_timeline;
@@ -121,7 +129,11 @@ namespace app {
     HomeView* m_homeView;
     DevConsoleView* m_devConsoleView;
     Notifications* m_notifications;
+    MobileTopBar* m_mobileTopBar{nullptr};
+    MobileBottomBar* m_mobileBottomBar{nullptr};
     bool m_mobileFocusMode{false};
+    bool m_mobileMenuVisible{false};
+    bool m_mobileContextVisible{false};
     bool m_lastPortraitState{false};
     bool m_responsiveInitialized{false};
   };

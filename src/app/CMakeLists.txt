@@ -385,6 +385,7 @@ add_library(app-lib
   ui/brush_popup.cpp
   ui/button_set.cpp
   ui/color_bar.cpp
+  ui/mobile_bar.cpp
   ui/touch_bar.cpp
   ui/color_button.cpp
   ui/color_popup.cpp

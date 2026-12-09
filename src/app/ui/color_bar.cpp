@@ -154,11 +154,17 @@ ColorBar::ColorBar(int align)
   setChildSpacing(2*guiscale());
 
   m_paletteView.setColumns(8);
+#if defined(ANDROID)
+  m_fgColor.setSizeHint(0, std::max(m_fgColor.sizeHint().h, 20 * guiscale()));
+  m_bgColor.setSizeHint(0, std::max(m_bgColor.sizeHint().h, 20 * guiscale()));
+  int scrollBarWidth = 10*guiscale();
+#else
   m_fgColor.setSizeHint(0, m_fgColor.sizeHint().h);
   m_bgColor.setSizeHint(0, m_bgColor.sizeHint().h);
 
   // TODO hardcoded scroll bar width should be get from skin.xml file
   int scrollBarWidth = 6*guiscale();
+#endif
   m_scrollableView.horizontalBar()->setBarWidth(scrollBarWidth);
   m_scrollableView.verticalBar()->setBarWidth(scrollBarWidth);
   setup_mini_look(m_scrollableView.horizontalBar());
@@ -182,8 +188,13 @@ ColorBar::ColorBar(int align)
 
   Box* buttonsBox = new HBox();
   buttonsBox->addChild(&m_buttons);
+#if defined(ANDROID)
+  m_buttons.setMaxSize(gfx::Size(m_buttons.maxSize().w,
+                                 24*ui::guiscale()));
+#else
   m_buttons.setMaxSize(gfx::Size(m_buttons.maxSize().w,
                                  16*ui::guiscale()));
+#endif
 
   addChild(buttonsBox);
   addChild(&m_splitter);
@@ -362,6 +373,17 @@ void ColorBar::setPaletteEditorButtonState(bool state)
 {
   m_buttons.getItem(int(PalButton::EDIT))->setSelected(state);
 }
+
+#if defined(ANDROID)
+void ColorBar::setBottomDrawerMode(bool bottomDrawer)
+{
+  int targetAlign = bottomDrawer ? HORIZONTAL : VERTICAL;
+  m_splitter.setAlign(targetAlign);
+  m_splitter.setPosition(bottomDrawer ? 52 : 55);
+  m_paletteView.setColumns(bottomDrawer ? 8 : 6);
+  layout();
+}
+#endif
 
 void ColorBar::onActiveSiteChange(const doc::Site& site)
 {

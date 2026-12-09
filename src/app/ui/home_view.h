@@ -14,6 +14,7 @@
 #include "home_view.xml.h"
 
 namespace ui {
+  class Button;
   class View;
 }
 
@@ -59,6 +60,12 @@ namespace app {
     RecentFoldersListBox* m_folders;
     crash::DataRecovery* m_dataRecovery;
     DataRecoveryView* m_dataRecoveryView;
+#if defined(ANDROID)
+    ui::Box* m_mobileHeroBox = nullptr;
+    ui::Button* m_mobileNewBtn = nullptr;
+    ui::Button* m_mobileOpenBtn = nullptr;
+    ui::Button* m_mobileRecoverBtn = nullptr;
+#endif
   };
 
 } // namespace app

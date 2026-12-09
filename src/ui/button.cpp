@@ -282,8 +282,18 @@ void ButtonBase::onSizeHint(SizeHintEvent& ev)
                   iconSize.w,
                   iconSize.h);
 
-  ev.setSizeHint(box.w + border().width(),
-                 box.h + border().height());
+  int w = box.w + border().width();
+  int h = box.h + border().height();
+#if defined(ANDROID)
+  if (m_drawType == kButtonWidget && id() != "theme_close_button") {
+    w = MAX(w, 24 * guiscale());
+    h = MAX(h, 20 * guiscale());
+  }
+  else if (m_drawType == kCheckWidget || m_drawType == kRadioWidget) {
+    h = MAX(h, 18 * guiscale());
+  }
+#endif
+  ev.setSizeHint(w, h);
 }
 
 void ButtonBase::onPaint(PaintEvent& ev)

@@ -136,8 +136,7 @@ bool ToolBar::onProcessMessage(Message* msg)
         Tool* tool = m_selectedInGroup[tool_group];
 
         toolrc = getToolGroupBounds(c);
-        if (mouseMsg->position().y >= toolrc.y &&
-            mouseMsg->position().y < toolrc.y+toolrc.h) {
+        if (toolrc.contains(mouseMsg->position())) {
           selectTool(tool);
 
           openPopupWindow(c, tool_group);
@@ -150,8 +149,7 @@ bool ToolBar::onProcessMessage(Message* msg)
       }
 
       toolrc = getToolGroupBounds(PreviewVisibilityIndex);
-      if (mouseMsg->position().y >= toolrc.y &&
-          mouseMsg->position().y < toolrc.y+toolrc.h) {
+      if (toolrc.contains(mouseMsg->position())) {
         // Toggle preview visibility
         PreviewEditorWindow* preview =
           App::instance()->mainWindow()->getPreviewEditor();
@@ -176,8 +174,7 @@ bool ToolBar::onProcessMessage(Message* msg)
         Tool* tool = m_selectedInGroup[tool_group];
 
         toolrc = getToolGroupBounds(c);
-        if (mouseMsg->position().y >= toolrc.y &&
-            mouseMsg->position().y < toolrc.y+toolrc.h) {
+        if (toolrc.contains(mouseMsg->position())) {
           new_hot_tool = tool;
           new_hot_index = c;
 
@@ -189,8 +186,7 @@ bool ToolBar::onProcessMessage(Message* msg)
       }
 
       toolrc = getToolGroupBounds(PreviewVisibilityIndex);
-      if (mouseMsg->position().y >= toolrc.y &&
-          mouseMsg->position().y < toolrc.y+toolrc.h) {
+      if (toolrc.contains(mouseMsg->position())) {
         new_hot_index = PreviewVisibilityIndex;
       }
 
@@ -285,12 +281,45 @@ bool ToolBar::onProcessMessage(Message* msg)
   return Widget::onProcessMessage(msg);
 }
 
+#if defined(ANDROID)
+void ToolBar::setHorizontalMode(bool horizontal)
+{
+  if (m_horizontalMode != horizontal) {
+    m_horizontalMode = horizontal;
+    if (m_popupWindow && m_popupWindow->isVisible())
+      m_popupWindow->closeWindow(NULL);
+    invalidate();
+  }
+}
+#endif
+
 void ToolBar::onSizeHint(SizeHintEvent& ev)
 {
+#if defined(ANDROID)
+  ToolBox* toolbox = App::instance()->toolBox();
+  int totalSlots = toolbox->getGroupsCount() + 1;
+  if (m_horizontalMode) {
+    int rows = 2;
+    int cols = (totalSlots + rows - 1) / rows;
+    int cellW = 28 * guiscale();
+    int cellH = 24 * guiscale();
+    ev.setSizeHint(Size(cols * cellW + border().width(),
+                        rows * cellH + border().height()));
+  }
+  else {
+    int cols = 2;
+    int rows = (totalSlots + cols - 1) / cols;
+    int cellW = 26 * guiscale();
+    int cellH = 21 * guiscale();
+    ev.setSizeHint(Size(cols * cellW + border().width(),
+                        rows * cellH + border().height()));
+  }
+#else
   Size iconsize = getToolIconSize(this);
   iconsize.w += border().width();
   iconsize.h += border().height();
   ev.setSizeHint(iconsize);
+#endif
 }
 
 void ToolBar::onPaint(ui::PaintEvent& ev)
@@ -335,6 +364,24 @@ void ToolBar::onPaint(ui::PaintEvent& ev)
         toolrc.x+toolrc.w/2-icon->width()/2,
         toolrc.y+toolrc.h/2-icon->height()/2);
     }
+
+#if defined(ANDROID)
+    // Draw a subtle bottom-right corner marker if this group has multiple sub-tools
+    int subCount = 0;
+    for (ToolIterator tit = toolbox->begin(); tit != toolbox->end(); ++tit) {
+      if ((*tit)->getGroup() == tool_group && ++subCount > 1)
+        break;
+    }
+    if (subCount > 1) {
+      int tri = 3 * guiscale();
+      int rx = toolrc.x2() - 2 * guiscale();
+      int ry = toolrc.y2() - 2 * guiscale();
+      for (int i = 0; i < tri; ++i) {
+        g->fillRect(theme->colors.text(),
+                    gfx::Rect(rx - i - 1, ry - tri + i, i + 1, 1));
+      }
+    }
+#endif
   }
 
   // Draw button to show/hide preview
@@ -414,6 +461,33 @@ void ToolBar::openPopupWindow(int group_index, ToolGroup* tool_group)
   m_popupWindow->addChild(toolstrip);
 
   Rect rc = getToolGroupBounds(group_index);
+#if defined(ANDROID)
+  int stripCellW = 30 * guiscale();
+  int stripCellH = 26 * guiscale();
+  int maxScreenW = std::max(stripCellW, ui::display_w() - 4 * guiscale());
+  if (count * stripCellW > maxScreenW && count > 0)
+    stripCellW = std::max(20 * guiscale(), maxScreenW / count);
+  int w = count * stripCellW;
+
+  if (m_horizontalMode) {
+    // Open ToolStrip ABOVE the bottom-docked ToolBar, centered over the tapped slot
+    rc.x = rc.x + rc.w / 2 - w / 2;
+    rc.x = MID(2 * guiscale(), rc.x, std::max(2 * guiscale(), ui::display_w() - w - 2 * guiscale()));
+    rc.y = std::max(2 * guiscale(), bounds().y - stripCellH - 2 * guiscale());
+    rc.w = w;
+    rc.h = stripCellH;
+  }
+  else {
+    // Open ToolStrip to the LEFT (or RIGHT) of the side-docked ToolBar
+    if (bounds().x - w - 2 * guiscale() >= 0)
+      rc.x = bounds().x - w - 2 * guiscale();
+    else
+      rc.x = std::min(bounds().x2() + 2 * guiscale(), std::max(0, ui::display_w() - w));
+    rc.y = MID(2 * guiscale(), rc.y, std::max(2 * guiscale(), ui::display_h() - stripCellH - 2 * guiscale()));
+    rc.w = w;
+    rc.h = stripCellH;
+  }
+#else
   int w = 0;
 
   for (ToolIterator it = toolbox->begin(); it != toolbox->end(); ++it) {
@@ -429,6 +503,7 @@ void ToolBar::openPopupWindow(int group_index, ToolGroup* tool_group)
   rc.w = w;
   if (rc.x + rc.w > ui::display_w())
     rc.x = std::max(0, ui::display_w() - rc.w);
+#endif
 
   // Set hotregion of popup window
   Region rgn(gfx::Rect(rc).enlarge(16*guiscale()));
@@ -449,6 +524,25 @@ Rect ToolBar::getToolGroupBounds(int group_index)
 {
   ToolBox* toolbox = App::instance()->toolBox();
   int groups = toolbox->getGroupsCount();
+#if defined(ANDROID)
+  Rect inner(bounds());
+  inner.shrink(border());
+  int totalSlots = std::max(1, groups + 1);
+  int slot = (group_index == PreviewVisibilityIndex) ? (totalSlots - 1) : MID(0, group_index, totalSlots - 1);
+
+  int cols = m_horizontalMode ? ((totalSlots + 1) / 2) : 2;
+  cols = std::max(1, cols);
+  int rows = std::max(1, (totalSlots + cols - 1) / cols);
+
+  int col = slot % cols;
+  int row = slot / cols;
+
+  int x1 = inner.x + (col * inner.w) / cols;
+  int x2 = inner.x + ((col + 1) * inner.w) / cols;
+  int y1 = inner.y + (row * inner.h) / rows;
+  int y2 = inner.y + ((row + 1) * inner.h) / rows;
+  return Rect(x1, y1, std::max(1, x2 - x1), std::max(1, y2 - y1));
+#else
   Size iconsize = getToolIconSize(this);
   Rect rc(bounds());
   rc.shrink(border());
@@ -468,6 +562,7 @@ Rect ToolBar::getToolGroupBounds(int group_index)
   }
 
   return rc;
+#endif
 }
 
 Point ToolBar::getToolPositionInGroup(int group_index, Tool* tool)
@@ -631,9 +726,11 @@ bool ToolBar::ToolStrip::onProcessMessage(Message* msg)
         invalidate();
 
         // Show the tooltip for the hot tool
+#if !defined(ANDROID)
         if (m_hotTool && !hasCapture())
           m_toolbar->openTipWindow(m_group, m_hotTool);
         else
+#endif
           m_toolbar->closeTipWindow();
 
         if (m_hotTool)
@@ -684,8 +781,12 @@ void ToolBar::ToolStrip::onSizeHint(SizeHintEvent& ev)
     }
   }
 
+#if defined(ANDROID)
+  ev.setSizeHint(Size(30 * guiscale() * c, 26 * guiscale()));
+#else
   Size iconsize = getToolIconSize(this);
   ev.setSizeHint(Size(iconsize.w * c, iconsize.h));
+#endif
 }
 
 void ToolBar::ToolStrip::onPaint(PaintEvent& ev)
@@ -731,10 +832,23 @@ void ToolBar::ToolStrip::onPaint(PaintEvent& ev)
 Rect ToolBar::ToolStrip::getToolBounds(int index)
 {
   const Rect& bounds(this->bounds());
+#if defined(ANDROID)
+  ToolBox* toolbox = App::instance()->toolBox();
+  int count = 0;
+  for (ToolIterator it = toolbox->begin(); it != toolbox->end(); ++it) {
+    if ((*it)->getGroup() == m_group)
+      ++count;
+  }
+  count = std::max(1, count);
+  int x1 = bounds.x + (index * bounds.w) / count;
+  int x2 = bounds.x + ((index + 1) * bounds.w) / count;
+  return Rect(x1, bounds.y, std::max(1, x2 - x1), bounds.h);
+#else
   Size iconsize = getToolIconSize(this);
 
   return Rect(bounds.x+index*(iconsize.w-1), bounds.y,
               iconsize.w, bounds.h);
+#endif
 }
 
 void ToolBar::onSelectedToolChange(tools::Tool* tool)

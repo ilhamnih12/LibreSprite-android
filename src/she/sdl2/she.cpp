@@ -809,8 +809,10 @@ namespace she {
           if (modifiers & (she::kKeyCtrlModifier | she::kKeyCmdModifier)) {
             SDL_StopTextInput();
             break;
+#if !defined(ANDROID)
           } else if (!SDL_IsTextInputActive()) {
             SDL_StartTextInput();
+#endif
           }
           continue;
         }

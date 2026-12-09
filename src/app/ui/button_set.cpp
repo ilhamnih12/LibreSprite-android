@@ -262,6 +262,11 @@ void ButtonSet::Item::onSizeHint(ui::SizeHintEvent& ev)
   if (info.row == info.grid_rows-1)
     sz.h += 3*guiscale();
 
+#if defined(ANDROID)
+  sz.w = MAX(sz.w, 22 * guiscale());
+  sz.h = MAX(sz.h, 22 * guiscale());
+#endif
+
   ev.setSizeHint(sz);
 }
 

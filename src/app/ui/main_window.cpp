@@ -26,6 +26,7 @@
 #include "app/ui/editor/editor_view.h"
 #include "app/ui/home_view.h"
 #include "app/ui/main_menu_bar.h"
+#include "app/ui/mobile_bar.h"
 #include "app/ui/notifications.h"
 #include "app/ui/preview_editor.h"
 #include "app/ui/skin/skin_property.h"
@@ -70,6 +71,12 @@ MainWindow::MainWindow()
   m_previewEditor = new PreviewEditorWindow();
   m_timeline = new Timeline();
   m_touchBar = TouchBar::create(touchbarParent->align());
+#if defined(ANDROID)
+  m_mobileTopBar = new MobileTopBar(this);
+  m_mobileBottomBar = new MobileBottomBar(this);
+  m_mobileTopBar->setExpansive(true);
+  m_mobileBottomBar->setExpansive(true);
+#endif
 
   m_workspace->setTabsBar(m_tabsBar);
   m_workspace->ActiveViewChanged.connect(&MainWindow::onActiveViewChange, this);
@@ -91,6 +98,10 @@ MainWindow::MainWindow()
   m_menuBar->setMenu(AppMenus::instance()->getRootMenu());
 
   // Add the widgets in the boxes
+#if defined(ANDROID)
+  mobileTopBarPlaceholder()->addChild(m_mobileTopBar);
+  mobileBottomBarPlaceholder()->addChild(m_mobileBottomBar);
+#endif
   menuBarPlaceholder()->addChild(m_menuBar);
   menuBarPlaceholder()->addChild(m_notifications);
   contextBarPlaceholder()->addChild(m_contextBar);
@@ -101,8 +112,6 @@ MainWindow::MainWindow()
   bool leftToolbar = Preferences::instance().general.leftToolBar();
   if (!has_config_value("general", "left_tool_bar")) {
 #if defined(ANDROID)
-    // On smartphones keep ToolBar on the right side so ColorBar (left) and
-    // ToolBar (right) frame the canvas cleanly without stacking two columns left.
     leftToolbar = false;
 #endif
     Preferences::instance().general.leftToolBar(leftToolbar);
@@ -119,12 +128,18 @@ MainWindow::MainWindow()
   int defaultColorW = m_colorBar->sizeHint().w;
 #if defined(ANDROID)
   if (ui::display_w() > 0) {
-    // Keep ColorBar compact on narrow smartphone screens (~20-24% max width)
-    defaultColorW = std::min(defaultColorW, std::max(44 * ui::guiscale(), ui::display_w() * 22 / 100));
+    defaultColorW = std::min(defaultColorW, std::max(56 * ui::guiscale(), ui::display_w() * 25 / 100));
+  }
+  // On Android smartphones, start with Color & Layer drawers collapsed so the
+  // canvas opens spacious and clean (1-tap toggleable from MobileBottomBar).
+  if (get_config_int("android_mobile", "drawers_v2_init", 0) == 0) {
+    Preferences::instance().general.visibleColorBar(false);
+    Preferences::instance().general.visibleTimeline(false);
+    set_config_int("android_mobile", "drawers_v2_init", 1);
   }
 #endif
   colorBarSplitter()->setPosition(defaultColorW);
-  timelineSplitter()->setPosition(74);
+  timelineSplitter()->setPosition(64);
 
   bool verticalTimeline = Preferences::instance().general.verticalTimeline();
   if (!has_config_value("general", "vertical_timeline")) {
@@ -163,10 +178,15 @@ void MainWindow::alternateTimeline() {
 void MainWindow::alternateToolbar() {
   auto left = !Preferences::instance().general.leftToolBar();
   Preferences::instance().general.leftToolBar(left);
+#if defined(ANDROID)
+  applyResponsiveMobileLayout();
+  configureWorkspaceLayout();
+#else
   auto parent = left ? toolBarAltPlaceholder() : toolBarPlaceholder();
   m_toolBar->parent()->removeChild(m_toolBar);
   parent->addChild(m_toolBar);
   remapWindow();
+#endif
 }
 
 void MainWindow::alternateTouchbar() {
@@ -186,6 +206,11 @@ void MainWindow::toggleTouchbar() {
 void MainWindow::toggleColorBar() {
   bool vis = !Preferences::instance().general.visibleColorBar();
   Preferences::instance().general.visibleColorBar(vis);
+#if defined(ANDROID)
+  if (vis && ui::display_h() > ui::display_w()) {
+    Preferences::instance().general.visibleTimeline(false);
+  }
+#endif
   configureWorkspaceLayout();
 }
 
@@ -198,6 +223,33 @@ void MainWindow::toggleToolBar() {
 void MainWindow::toggleMobileFocusMode() {
   m_mobileFocusMode = !m_mobileFocusMode;
   configureWorkspaceLayout();
+}
+
+void MainWindow::toggleMobileMenuBar() {
+  m_mobileMenuVisible = !m_mobileMenuVisible;
+  configureWorkspaceLayout();
+}
+
+void MainWindow::toggleMobileContextBar() {
+  if (m_contextBar)
+    m_mobileContextVisible = !m_contextBar->isVisible();
+  else
+    m_mobileContextVisible = !m_mobileContextVisible;
+  configureWorkspaceLayout();
+}
+
+void MainWindow::toggleMobileColorDrawer() {
+  toggleColorBar();
+}
+
+void MainWindow::toggleMobileTimelineDrawer() {
+  bool vis = !getTimelineVisibility();
+#if defined(ANDROID)
+  if (vis && ui::display_h() > ui::display_w()) {
+    Preferences::instance().general.visibleColorBar(false);
+  }
+#endif
+  setTimelineVisibility(vis);
 }
 
 bool MainWindow::isColorBarVisible() const {
@@ -223,52 +275,88 @@ void MainWindow::applyResponsiveMobileLayout() {
   bool isPortrait = (dispH > dispW);
   bool altTouchBar = Preferences::instance().touchBar.alternatePosition();
 
-  // In Portrait (or narrow compact width), dock TouchBar horizontally at bottom
-  // (or top when alternatePosition is enabled) so it becomes a thumb-friendly
-  // mobile action bar instead of eating precious horizontal canvas width!
-  ui::Widget* desiredParent = nullptr;
-  int desiredAlign = ui::VERTICAL;
+  // 1) Custom user TouchBar placement
+  ui::Widget* desiredTouchParent = nullptr;
+  int desiredTouchAlign = ui::VERTICAL;
   if (isPortrait || dispW < 460 * ui::guiscale()) {
-    desiredParent = altTouchBar ? touchBarTopPlaceholder() : touchBarBottomPlaceholder();
-    desiredAlign = ui::HORIZONTAL;
+    desiredTouchParent = altTouchBar ? touchBarTopPlaceholder() : touchBarBottomPlaceholder();
+    desiredTouchAlign = ui::HORIZONTAL;
   }
   else {
-    desiredParent = altTouchBar ? touchBarAltPlaceholder() : touchBarPlaceholder();
-    desiredAlign = ui::VERTICAL;
+    desiredTouchParent = altTouchBar ? touchBarAltPlaceholder() : touchBarPlaceholder();
+    desiredTouchAlign = ui::VERTICAL;
   }
 
-  if (m_touchBar && m_touchBar->parent() != desiredParent) {
+  if (m_touchBar && m_touchBar->parent() != desiredTouchParent) {
     if (m_touchBar->parent())
       m_touchBar->parent()->removeChild(m_touchBar.get());
-    m_touchBar->updateOrientation(desiredAlign);
-    desiredParent->addChild(m_touchBar.get());
+    m_touchBar->updateOrientation(desiredTouchAlign);
+    desiredTouchParent->addChild(m_touchBar.get());
   }
   else if (m_touchBar) {
-    m_touchBar->updateOrientation(desiredAlign);
+    m_touchBar->updateOrientation(desiredTouchAlign);
     m_touchBar->organize();
   }
 
-  // Auto-adapt Timeline orientation on Portrait vs Landscape transitions:
-  // Portrait always uses bottom horizontal timeline so sprite canvas isn't crushed.
+  // 2) Responsive ToolBar Dock:
+  //    Portrait -> Full-width 6x2 Bottom Grid (100% edge-to-edge canvas!)
+  //    Landscape -> Side 2x6 Grid (preserves vertical canvas height!)
+  if (m_toolBar) {
+    m_toolBar->setHorizontalMode(isPortrait);
+    bool leftPref = Preferences::instance().general.leftToolBar();
+    ui::Widget* desiredToolParent = isPortrait
+      ? static_cast<ui::Widget*>(mobileToolBarBottomPlaceholder())
+      : static_cast<ui::Widget*>(leftPref ? toolBarAltPlaceholder() : toolBarPlaceholder());
+    if (m_toolBar->parent() != desiredToolParent) {
+      if (m_toolBar->parent())
+        m_toolBar->parent()->removeChild(m_toolBar);
+      desiredToolParent->addChild(m_toolBar);
+    }
+  }
+
+  // 3) Responsive ColorBar Drawer:
+  //    Portrait -> Full-width Bottom Drawer (side-by-side Palette | Wheel)
+  //    Landscape -> Left Side Drawer
+  if (m_colorBar) {
+    m_colorBar->setBottomDrawerMode(isPortrait);
+    ui::Widget* desiredColorParent = isPortrait
+      ? static_cast<ui::Widget*>(mobileColorDrawerPlaceholder())
+      : static_cast<ui::Widget*>(colorBarPlaceholder());
+    if (m_colorBar->parent() != desiredColorParent) {
+      if (m_colorBar->parent())
+        m_colorBar->parent()->removeChild(m_colorBar);
+      desiredColorParent->addChild(m_colorBar);
+    }
+
+    if (isPortrait) {
+      int drawerH = MID(118 * ui::guiscale(), dispH * 38 / 100, 185 * ui::guiscale());
+      mobileColorDrawerPlaceholder()->setMinSize(gfx::Size(0, drawerH));
+      mobileColorDrawerPlaceholder()->setMaxSize(gfx::Size(dispW, drawerH));
+    }
+  }
+
+  // 4) Timeline splitter & Landscape ColorBar width clamping
   if (!m_responsiveInitialized || isPortrait != m_lastPortraitState) {
     m_responsiveInitialized = true;
     m_lastPortraitState = isPortrait;
 
     if (isPortrait) {
+      // Ensure Color Drawer and Timeline Drawer aren't stacked simultaneously in Portrait
+      if (Preferences::instance().general.visibleColorBar() &&
+          Preferences::instance().general.visibleTimeline()) {
+        Preferences::instance().general.visibleTimeline(false);
+      }
       timelineSplitter()->setAlign(ui::VERTICAL);
-      timelineSplitter()->setPosition(74);
+      timelineSplitter()->setPosition(62);
     }
     else {
       bool vertPref = Preferences::instance().general.verticalTimeline();
       timelineSplitter()->setAlign(vertPref ? ui::HORIZONTAL : ui::VERTICAL);
-      timelineSplitter()->setPosition(74);
+      timelineSplitter()->setPosition(64);
     }
 
-    // Clamp ColorBar splitter width so it never swallows more than 28% of screen width
-    double maxColorW = std::max<double>(42 * ui::guiscale(), dispW * 0.25);
-    if (colorBarSplitter()->getPosition() > maxColorW) {
-      colorBarSplitter()->setPosition(maxColorW);
-    }
+    double sideColorW = std::max<double>(76 * ui::guiscale(), dispW * 0.27);
+    colorBarSplitter()->setPosition(sideColorW);
   }
 #endif
 }
@@ -285,6 +373,8 @@ MainWindow::~MainWindow()
       m_workspace->removeView(m_homeView);
     delete m_homeView;
   }
+  delete m_mobileTopBar;
+  delete m_mobileBottomBar;
   delete m_contextBar;
   delete m_previewEditor;
 
@@ -404,8 +494,14 @@ void MainWindow::showDataRecovery(crash::DataRecovery* dataRecovery)
 
 bool MainWindow::onProcessMessage(ui::Message* msg)
 {
-  if (msg->type() == kOpenMessage)
+  if (msg->type() == kOpenMessage) {
     showHomeOnOpen();
+#if defined(ANDROID)
+    m_responsiveInitialized = false;
+    applyResponsiveMobileLayout();
+    configureWorkspaceLayout();
+#endif
+  }
 
   return Window::onProcessMessage(msg);
 }
@@ -539,13 +635,79 @@ void MainWindow::configureWorkspaceLayout()
   bool isDoc = (getDocView() != nullptr);
   bool focus = (m_mobileFocusMode && isDoc);
 
+#if defined(ANDROID)
+  bool isPortrait = (ui::display_h() > ui::display_w());
+
+  if (m_mobileTopBar) {
+    mobileTopBarPlaceholder()->setVisible(normal || focus);
+    m_mobileTopBar->setVisible(normal || focus);
+  }
+  if (m_mobileBottomBar) {
+    bool showBottomStrip = normal && isDoc && !focus;
+    mobileBottomBarPlaceholder()->setVisible(showBottomStrip);
+    m_mobileBottomBar->setVisible(showBottomStrip);
+  }
+
+  // MenuBar is toggled via [Menu] button on MobileTopBar (4x2 Portrait grid / 8x1 Landscape)
+  m_menuBar->setVisible(normal && !focus && m_mobileMenuVisible);
+  menuBarPlaceholder()->setVisible(m_menuBar->isVisible() || m_notifications->isVisible());
+
+  // Tabs are managed cleanly via [Tab(N)] popup switcher on MobileTopBar to save vertical space
+  m_tabsBar->setVisible(false);
+  tabsPlaceholder()->setVisible(false);
+
+  bool wantColor = normal && (isDoc || !isPortrait) && isDoc &&
+                   Preferences::instance().general.visibleColorBar();
+  // Allow peeking Color drawer even in Zen Focus mode if user tapped [Warna]
+  if (focus && Preferences::instance().general.visibleColorBar())
+    wantColor = true;
+
+  colorBarPlaceholder()->setVisible(wantColor && m_colorBar->parent() == colorBarPlaceholder());
+  mobileColorDrawerPlaceholder()->setVisible(wantColor && m_colorBar->parent() == mobileColorDrawerPlaceholder());
+  m_colorBar->setVisible(wantColor);
+
+  bool showTouchBar =
+    isDoc && Preferences::instance().touchBar.visible() &&
+    (normal || focus);
+  m_touchBar->setVisible(showTouchBar);
+  touchBarTopPlaceholder()->setVisible(showTouchBar && m_touchBar->parent() == touchBarTopPlaceholder());
+  touchBarBottomPlaceholder()->setVisible(showTouchBar && m_touchBar->parent() == touchBarBottomPlaceholder());
+  touchBarPlaceholder()->setVisible(showTouchBar && m_touchBar->parent() == touchBarPlaceholder());
+  touchBarAltPlaceholder()->setVisible(showTouchBar && m_touchBar->parent() == touchBarAltPlaceholder());
+
+  bool showTools = normal && isDoc && !focus && Preferences::instance().general.visibleToolBar();
+  m_toolBar->setVisible(showTools);
+  mobileToolBarBottomPlaceholder()->setVisible(showTools && m_toolBar->parent() == mobileToolBarBottomPlaceholder());
+  toolBarPlaceholder()->setVisible(showTools && m_toolBar->parent() == toolBarPlaceholder());
+  toolBarAltPlaceholder()->setVisible(showTools && m_toolBar->parent() == toolBarAltPlaceholder());
+
+  m_statusBar->setVisible(false);
+  statusBarPlaceholder()->setVisible(false);
+
+  bool showCtx = isDoc && !focus && m_mobileContextVisible &&
+    (m_mode == NormalMode || m_mode == ContextBarAndTimelineMode);
+  m_contextBar->setVisible(showCtx);
+  contextBarPlaceholder()->setVisible(showCtx);
+
+  timelinePlaceholder()->setVisible(
+    isDoc && !focus &&
+    (m_mode == NormalMode ||
+     m_mode == ContextBarAndTimelineMode) &&
+    Preferences::instance().general.visibleTimeline());
+
+  if (m_contextBar->isVisible()) {
+    m_contextBar->updateForActiveTool();
+  }
+  if (m_mobileTopBar)
+    m_mobileTopBar->refreshState();
+  if (m_mobileBottomBar)
+    m_mobileBottomBar->refreshState();
+#else
   m_menuBar->setVisible(normal && !focus);
   m_tabsBar->setVisible(normal && !focus);
   colorBarPlaceholder()->setVisible(
     normal && isDoc && !focus && Preferences::instance().general.visibleColorBar());
 
-  // TouchBar stays accessible even in mobile focus/zen mode so user can tap
-  // FULL / UNDO / REDO / PAL / TOOL to restore panels anytime on touchscreen!
   bool showTouchBar =
     isDoc && Preferences::instance().touchBar.visible() &&
     (normal || focus);
@@ -571,6 +733,7 @@ void MainWindow::configureWorkspaceLayout()
   if (m_contextBar->isVisible()) {
     m_contextBar->updateForActiveTool();
   }
+#endif
 
   layout();
   invalidate();

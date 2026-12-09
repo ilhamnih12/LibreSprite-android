@@ -898,17 +898,30 @@ void SkinTheme::initWidget(Widget* widget)
       break;
 
     case kButtonWidget:
+#if defined(ANDROID)
+      BORDER4(
+        parts.buttonNormal()->bitmapW()->width() + 3 * scale,
+        parts.buttonNormal()->bitmapN()->height() + 3 * scale,
+        parts.buttonNormal()->bitmapE()->width() + 3 * scale,
+        parts.buttonNormal()->bitmapS()->height() + 3 * scale);
+#else
       BORDER4(
         parts.buttonNormal()->bitmapW()->width(),
         parts.buttonNormal()->bitmapN()->height(),
         parts.buttonNormal()->bitmapE()->width(),
         parts.buttonNormal()->bitmapS()->height());
-      widget->setChildSpacing(0);
+#endif
+      widget->setChildSpacing(2 * scale);
       break;
 
     case kCheckWidget:
+#if defined(ANDROID)
+      BORDER4(4 * scale, 5 * scale, 4 * scale, 5 * scale);
+      widget->setChildSpacing(6 * scale);
+#else
       BORDER(2 * scale);
       widget->setChildSpacing(4 * scale);
+#endif
 
       static_cast<ButtonBase*>(widget)->setIconInterface
         (new ButtonIconImpl(parts.checkNormal(),
@@ -918,11 +931,19 @@ void SkinTheme::initWidget(Widget* widget)
       break;
 
     case kEntryWidget:
+#if defined(ANDROID)
+      BORDER4(
+        parts.sunkenNormal()->bitmapW()->width() + 2 * scale,
+        parts.sunkenNormal()->bitmapN()->height() + 4 * scale,
+        parts.sunkenNormal()->bitmapE()->width() + 2 * scale,
+        parts.sunkenNormal()->bitmapS()->height() + 4 * scale);
+#else
       BORDER4(
         parts.sunkenNormal()->bitmapW()->width(),
         parts.sunkenNormal()->bitmapN()->height(),
         parts.sunkenNormal()->bitmapE()->width(),
         parts.sunkenNormal()->bitmapS()->height());
+#endif
       widget->setChildSpacing(3 * scale);
       break;
 
@@ -941,7 +962,11 @@ void SkinTheme::initWidget(Widget* widget)
       break;
 
     case kListItemWidget:
+#if defined(ANDROID)
+      BORDER4(4 * scale, 5 * scale, 4 * scale, 5 * scale);
+#else
       BORDER(1 * scale);
+#endif
       break;
 
     case kComboBoxWidget:
@@ -953,8 +978,13 @@ void SkinTheme::initWidget(Widget* widget)
 
         button->setBorder(gfx::Border(0));
         button->setChildSpacing(0);
+#if defined(ANDROID)
+        button->setMinSize(gfx::Size(22 * guiscale(),
+                                     20 * guiscale()));
+#else
         button->setMinSize(gfx::Size(15 * guiscale(),
                                      16 * guiscale()));
+#endif
 
         static_cast<ButtonBase*>(button)->setIconInterface
           (new ButtonIconImpl(parts.comboboxArrowDown(),
@@ -973,7 +1003,7 @@ void SkinTheme::initWidget(Widget* widget)
 
     case kMenuItemWidget:
 #if defined(ANDROID)
-      BORDER4(4 * scale, 4 * scale, 4 * scale, 4 * scale);
+      BORDER4(6 * scale, 6 * scale, 6 * scale, 6 * scale);
 #else
       BORDER(2 * scale);
 #endif
@@ -990,8 +1020,13 @@ void SkinTheme::initWidget(Widget* widget)
       break;
 
     case kRadioWidget:
+#if defined(ANDROID)
+      BORDER4(4 * scale, 5 * scale, 4 * scale, 5 * scale);
+      widget->setChildSpacing(6 * scale);
+#else
       BORDER(2 * scale);
       widget->setChildSpacing(4 * scale);
+#endif
 
       static_cast<ButtonBase*>(widget)->setIconInterface
         (new ButtonIconImpl(parts.radioNormal(),
@@ -1054,10 +1089,17 @@ void SkinTheme::initWidget(Widget* widget)
     case kWindowWidget:
       if (!static_cast<Window*>(widget)->isDesktop()) {
         if (widget->hasText()) {
+#if defined(ANDROID)
+          BORDER4(6 * scale,
+                  (8+8) * scale + widget->textHeight(),
+                  6 * scale,
+                  6 * scale);
+#else
           BORDER4(6 * scale,
                   (4+6) * scale + widget->textHeight(),
                   6 * scale,
                   6 * scale);
+#endif
 
           if (!widget->hasFlags(INITIALIZED)) {
             Button* button = new WindowCloseButton();
@@ -1097,8 +1139,8 @@ void SkinTheme::setDecorativeWidgetBounds(Widget* widget)
     Widget* window = widget->parent();
     gfx::Size partSize = parts.windowCloseButtonNormal()->size();
 #if defined(ANDROID)
-    int hitW = std::max(partSize.w, 16 * guiscale());
-    int hitH = std::max(partSize.h, 14 * guiscale());
+    int hitW = std::max(partSize.w, 20 * guiscale());
+    int hitH = std::max(partSize.h, 18 * guiscale());
     gfx::Rect rect(0, 0, hitW, hitH);
     rect.offset(window->bounds().x2() - 2*guiscale() - rect.w,
                 window->bounds().y + 2*guiscale());

@@ -72,6 +72,9 @@ namespace app {
 
   protected:
     void onSizeHint(ui::SizeHintEvent& ev) override;
+#if defined(ANDROID)
+    void onResize(ui::ResizeEvent& ev) override;
+#endif
     void onToolSetOpacity(const int& newOpacity);
     void onToolSetFreehandAlgorithm();
 

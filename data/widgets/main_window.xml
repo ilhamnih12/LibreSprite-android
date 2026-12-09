@@ -3,6 +3,7 @@
 <gui>
   <window id="main_window" noborders="true" desktop="true">
     <vbox noborders="true" expansive="true">
+      <hbox noborders="true" id="mobile_top_bar_placeholder" />
       <hbox noborders="true" id="menu_bar_placeholder" />
       <hbox noborders="true" id="tabs_placeholder" />
       <hbox noborders="true" id="touch_bar_top_placeholder" />
@@ -24,11 +25,14 @@
               </splitter>
               <vbox noborders="true" id="tool_bar_placeholder" />
             </hbox>
+            <vbox noborders="true" id="mobile_color_drawer_placeholder" />
           </vbox>
         </splitter>
         <vbox noborders="true" id="touch_bar_alt_placeholder" />
       </hbox>
       <hbox noborders="true" id="touch_bar_bottom_placeholder" />
+      <hbox noborders="true" id="mobile_bottom_bar_placeholder" />
+      <hbox noborders="true" id="mobile_tool_bar_bottom_placeholder" />
       <hbox noborders="true" id="status_bar_placeholder" />
     </vbox>
   </window>

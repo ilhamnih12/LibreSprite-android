@@ -223,6 +223,9 @@ void Slider::onSizeHint(SizeHintEvent& ev)
 
   w += border().width();
   h += border().height();
+#if defined(ANDROID)
+  h = MAX(h, 20 * guiscale());
+#endif
 
   ev.setSizeHint(w, h);
 }

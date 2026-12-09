@@ -56,7 +56,11 @@
 // Size of the thumbnail in the screen (width x height), the really
 // size of the thumbnail bitmap is specified in the
 // 'generate_thumbnail' routine.
+#if defined(ANDROID)
+#define THUMBSIZE       (18*guiscale())
+#else
 #define THUMBSIZE       (12*guiscale())
+#endif
 
 // Height of the headers.
 #define HDRSIZE         THUMBSIZE
@@ -126,8 +130,13 @@ Timeline::Timeline()
   , m_document(NULL)
   , m_sprite(NULL)
   , m_state(STATE_STANDBY)
+#if defined(ANDROID)
+  , m_separator_x(132 * guiscale())
+  , m_separator_w(4 * guiscale())
+#else
   , m_separator_x(100 * guiscale())
   , m_separator_w(1)
+#endif
   , m_confPopup(NULL)
   , m_clipboard_timer(100, this)
   , m_offset_count(0)
@@ -146,6 +155,9 @@ Timeline::Timeline()
   addChild(&m_vbar);
 
   int barsize = skinTheme()->dimensions.miniScrollbarSize();
+#if defined(ANDROID)
+  barsize = std::max(barsize, 10 * guiscale());
+#endif
   m_hbar.setBarWidth(barsize);
   m_vbar.setBarWidth(barsize);
   m_hbar.setBgColor(gfx::rgba(0, 0, 0, 128));

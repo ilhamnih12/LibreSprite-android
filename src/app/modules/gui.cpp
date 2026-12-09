@@ -95,6 +95,53 @@ static void load_gui_config(int& w, int& h, bool& maximized,
                             std::string& windowLayout);
 static void save_gui_config();
 
+#if defined(ANDROID)
+static void compute_android_mobile_scales(int fallbackW, int fallbackH,
+                                          int& outScreenScale, int& outUiScale)
+{
+  gfx::Size desk = she::instance()->desktopSize();
+  int rawW = desk.w > 0 ? desk.w : fallbackW;
+  int rawH = desk.h > 0 ? desk.h : fallbackH;
+  int shortPx = std::min(rawW, rawH);
+  float dpi = she::instance()->displayDpi();
+
+  bool isPhone = true;
+  if (dpi >= 96.0f && dpi <= 800.0f && rawW > 0 && rawH > 0) {
+    float diagInches = std::sqrt(float(rawW) * float(rawW) + float(rawH) * float(rawH)) / dpi;
+    isPhone = (diagInches < 7.0f);
+  }
+
+  if (isPhone) {
+    if (shortPx >= 1320) {
+      outScreenScale = 2;
+      outUiScale = 3; // 6x total -> ~240 base units on QHD+
+    }
+    else if (shortPx >= 900) {
+      outScreenScale = 2;
+      outUiScale = 2; // 4x total -> 270 base units on 1080p (fast framebuffer + large touch UI!)
+    }
+    else if (shortPx >= 640) {
+      outScreenScale = 1;
+      outUiScale = 3; // 3x total -> 240 base units on 720p
+    }
+    else {
+      outScreenScale = 1;
+      outUiScale = 2;
+    }
+  }
+  else {
+    if (shortPx >= 1400) {
+      outScreenScale = 2;
+      outUiScale = 2;
+    }
+    else {
+      outScreenScale = 1;
+      outUiScale = 3;
+    }
+  }
+}
+#endif
+
 static bool create_main_display(bool gpuAccel,
                                 bool& maximized,
                                 std::string& lastError)
@@ -106,6 +153,17 @@ static bool create_main_display(bool gpuAccel,
   // Scale is equal to 0 when it's the first time the program is
   // executed.
   int scale = Preferences::instance().general.screenScale();
+#if defined(ANDROID)
+  if (scale == 0 || get_config_int("android_mobile", "ui_v2_migrated", 0) == 0) {
+    int autoScreenScale = 2, autoUiScale = 2;
+    compute_android_mobile_scales(w, h, autoScreenScale, autoUiScale);
+    scale = autoScreenScale;
+    Preferences::instance().general.screenScale(autoScreenScale);
+    Preferences::instance().experimental.uiScale(autoUiScale);
+    Preferences::instance().colorBar.boxSize(16);
+    set_config_int("android_mobile", "ui_v2_migrated", 1);
+  }
+#endif
   she::instance()->setGpuAcceleration(gpuAccel);
 
   try {
@@ -195,44 +253,10 @@ int init_module_gui()
 	  #ifdef EMSCRIPTEN
 	  uiScale = 2;
 	  #elif defined(ANDROID)
-	  // Orientation-independent, DPI-aware smartphone/tablet auto-scaling:
-	  // Always measure the SHORT physical/pixel dimension so launching in
-	  // Portrait vs Landscape never produces wildly different UI scales.
-	  gfx::Size desk = she::instance()->desktopSize();
-	  int rawW = desk.w > 0 ? desk.w : main_display->width();
-	  int rawH = desk.h > 0 ? desk.h : main_display->height();
-	  int shortPx = std::min(rawW, rawH);
-	  int longPx = std::max(rawW, rawH);
-	  int dispScale = std::max(1, main_display->scale());
-	  int shortLogical = shortPx / dispScale;
-	  float dpi = she::instance()->displayDpi();
-
-	  // Determine whether this Android device is a smartphone (< 6.9 inches)
-	  // vs a tablet so we keep logical short-side around ~340..480px.
-	  bool isPhone = true;
-	  if (dpi >= 96.0f && dpi <= 800.0f) {
-	      float diagInches = std::sqrt(float(rawW) * float(rawW) + float(rawH) * float(rawH)) / dpi;
-	      isPhone = (diagInches < 6.9f);
-	  }
-
-	  // Pick the highest uiScale that still preserves enough logical width/height
-	  // (~320px minimum on smartphones, ~420px on tablets) for dialogs & canvas.
-	  int targetMinShort = isPhone ? 320 : 420;
-	  int maxAllowedScale = std::max(1, shortLogical / targetMinShort);
-
-	  int desiredScale = 2;
-	  if (dpi >= 380.0f || shortLogical >= 1000)
-	      desiredScale = 3;
-	  else if (dpi >= 220.0f || shortLogical >= 680)
-	      desiredScale = 2;
-	  else
-	      desiredScale = 1;
-
-	  // Extra high-res QHD+ / 4K phones or high-DPI tablets
-	  if (shortLogical >= 1380 && longPx >= 2500)
-	      desiredScale = 4;
-
-	  uiScale = MID(1, std::min(desiredScale, maxAllowedScale), 4);
+	  int autoScreenScale = 2, autoUiScale = 2;
+	  compute_android_mobile_scales(main_display->width(), main_display->height(),
+	                                autoScreenScale, autoUiScale);
+	  uiScale = MID(1, autoUiScale, 4);
 	  #else
 	  // Guess a sensible UI scale on the first run from the primary
 	  // display's resolution, keeping the post-scale (logical) screen

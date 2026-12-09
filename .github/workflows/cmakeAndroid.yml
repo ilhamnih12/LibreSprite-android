@@ -1,0 +1,183 @@
+name: Android APK Build (Smartphone Responsive Edition)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - 'arena/**'
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      abi_flavor:
+        description: 'Target ABI (arm64 = cepat untuk HP modern, all_in_one = universal APK)'
+        required: true
+        default: 'arm64'
+        type: choice
+        options:
+          - arm64
+          - all_in_one
+          - both
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: Build LibreSprite Mobile APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Setup Android SDK & Build Tools 35
+        run: |
+          SDK="/usr/local/lib/android/sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip -O /tmp/ct.zip
+          unzip -q /tmp/ct.zip -d "$SDK/cmdline-tools"
+          rm -rf "$SDK/cmdline-tools/latest"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+
+      - name: Build Host Code Generator (CMake GEN_ONLY)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            g++ \
+            libcurl4-gnutls-dev \
+            libfreetype6-dev \
+            libgif-dev \
+            libjpeg-dev \
+            libpixman-1-dev \
+            libpng-dev \
+            libsdl2-dev \
+            libsdl2-image-dev \
+            libtinyxml2-dev \
+            libx11-dev \
+            libxcursor-dev \
+            ninja-build \
+            zlib1g-dev \
+            libarchive-dev
+          curl -fsSL -o /tmp/cmake.tar.gz https://github.com/Kitware/CMake/releases/download/v4.4.3/cmake-4.4.3-linux-x86_64.tar.gz
+          sudo tar -xzf /tmp/cmake.tar.gz -C /usr/local --strip-components=1
+          mkdir -p build
+          cd build
+          cmake -G Ninja -DGEN_ONLY=ON ..
+          ninja
+
+      - name: Fetch Android Dependencies & Apply Smartphone Responsive Patches
+        run: |
+          git clone https://github.com/LibreSprite/ls-android-deps.git android
+          # Checkout exact v1.3-compatible revision (contains bundled curl, pixman, tinyxml2, SDL2)
+          git -C android checkout 16b6461
+          # Overlay our custom Smartphone Responsive Android port patches
+          cp -rf android-patches/* android/
+
+      - name: Compile Native C++ & Assemble Android APK
+        env:
+          ABI_CHOICE: ${{ inputs.abi_flavor || 'arm64' }}
+        run: |
+          cd android
+          CMAKEPATH=$(dirname $(dirname $(which cmake)))
+          echo "cmake.dir=$CMAKEPATH" > local.properties
+          chmod +x ./gradlew
+          if [ "$ABI_CHOICE" = "all_in_one" ]; then
+            ./gradlew --no-daemon --parallel assembleAll_in_oneRelease
+          elif [ "$ABI_CHOICE" = "both" ]; then
+            ./gradlew --no-daemon --parallel assembleArm64Release assembleAll_in_oneRelease
+          else
+            ./gradlew --no-daemon --parallel assembleArm64Release
+          fi
+
+      - name: Align & Sign APK (Custom Secret or Auto-Generated Keystore)
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          cd android
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p ../dist
+
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASS" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "Using repository secret keystore for signing..."
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > signing.keystore
+            KS_PASS="$ANDROID_KEYSTORE_PASS"
+            KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            KEY_PASS="${ANDROID_KEY_PASS:-$ANDROID_KEYSTORE_PASS}"
+          else
+            echo "No custom signing secret configured; generating deterministic unofficial release keystore..."
+            KS_PASS="libresprite-mobile"
+            KEY_ALIAS="libresprite-mobile"
+            KEY_PASS="libresprite-mobile"
+            keytool -genkeypair -v \
+              -keystore signing.keystore \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$KS_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=LibreSprite Mobile Unofficial, OU=Community Port, O=LibreSprite, L=Semarang, S=ID, C=ID"
+          fi
+
+          FOUND_ANY=0
+          for FLAVOR in arm64 all_in_one; do
+            UNSIGNED_APK="app/build/outputs/apk/${FLAVOR}/release/app-${FLAVOR}-release-unsigned.apk"
+            if [ -f "$UNSIGNED_APK" ]; then
+              FOUND_ANY=1
+              OUT_APK="../dist/LibreSprite-v1.3-Mobile-${FLAVOR}.apk"
+              "$BUILD_TOOLS/zipalign" -f 4 "$UNSIGNED_APK" "${UNSIGNED_APK}.aligned"
+              "$BUILD_TOOLS/apksigner" sign \
+                --ks signing.keystore \
+                --ks-key-alias "$KEY_ALIAS" \
+                --ks-pass "pass:${KS_PASS}" \
+                --key-pass "pass:${KEY_PASS}" \
+                --out "$OUT_APK" \
+                "${UNSIGNED_APK}.aligned"
+              "$BUILD_TOOLS/apksigner" verify --print-certs "$OUT_APK"
+              rm -f "${UNSIGNED_APK}.aligned"
+              ls -lh "$OUT_APK"
+            fi
+          done
+
+          rm -f signing.keystore
+          if [ "$FOUND_ANY" -eq 0 ]; then
+            echo "::error::No unsigned release APK found! Listing build outputs:"
+            find app/build/outputs -type f 2>/dev/null || true
+            exit 1
+          fi
+
+      - name: Upload Ready-to-Install APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LibreSprite-v1.3-Android-Mobile-APK
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG_NAME="${GITHUB_REF#refs/tags/}"
+          gh release create "$TAG_NAME" dist/*.apk \
+            --title "LibreSprite Mobile $TAG_NAME (Unofficial Smartphone Responsive Port)" \
+            --generate-notes || gh release upload "$TAG_NAME" dist/*.apk --clobber

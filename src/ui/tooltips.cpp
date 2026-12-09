@@ -63,6 +63,10 @@ bool TooltipManager::onProcessMessage(Message* msg)
   switch (msg->type()) {
 
     case kMouseEnterMessage: {
+#if defined(ANDROID)
+      // Full-touch mode: suppress hover-triggered tooltip popups after taps.
+      return false;
+#endif
       for (Widget* widget : msg->recipients()) {
         Tips::iterator it = m_tips.find(widget);
         if (it != m_tips.end()) {

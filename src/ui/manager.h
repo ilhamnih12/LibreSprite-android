@@ -144,7 +144,9 @@ namespace ui {
                           bool preciseWheel);
     void handleTouchMagnify(const gfx::Point& mousePos,
                             const KeyModifiers modifiers,
-                            const double magnification);
+                            const double magnification,
+                            const gfx::Point& panDelta = gfx::Point(0, 0));
+    void handleTouchCancel();
     void handleWindowZOrder();
 
     void pumpQueue();

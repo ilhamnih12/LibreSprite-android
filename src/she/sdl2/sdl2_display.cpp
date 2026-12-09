@@ -345,6 +345,11 @@ namespace she {
 
   bool SDL2Display::setNativeMouseCursor(NativeCursor cursor)
   {
+#if defined(ANDROID)
+    (void)cursor;
+    SDL_ShowCursor(SDL_DISABLE);
+    return true;
+#else
     switch (cursor) {
     case she::kArrowCursor: applyCursor(SDL_SYSTEM_CURSOR_ARROW); return true;
     case she::kIBeamCursor: applyCursor(SDL_SYSTEM_CURSOR_IBEAM); return true;
@@ -356,6 +361,7 @@ namespace she {
     }
     SDL_ShowCursor(SDL_DISABLE);
     return false;
+#endif
   }
 
   void SDL2Display::setMousePosition(const gfx::Point& position)

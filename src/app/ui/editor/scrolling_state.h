@@ -7,12 +7,12 @@
 
 #pragma once
 
-#include "app/ui/editor/editor_state.h"
+#include "app/ui/editor/state_with_wheel_behavior.h"
 #include "gfx/point.h"
 
 namespace app {
 
-  class ScrollingState : public EditorState {
+  class ScrollingState : public StateWithWheelBehavior {
   public:
     ScrollingState();
     virtual ~ScrollingState();

@@ -84,6 +84,12 @@ void BrushPreview::show(const gfx::Point& screenPos)
   if (m_onScreen)
     hide();
 
+#if defined(ANDROID)
+  // Pure full-touch mode on Android: never draw hover crosshair or sticky brush cursor on canvas.
+  (void)screenPos;
+  return;
+#endif
+
   app::Document* document = m_editor->document();
   Sprite* sprite = m_editor->sprite();
   Layer* layer = m_editor->layer();

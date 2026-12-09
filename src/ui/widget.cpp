@@ -1384,10 +1384,18 @@ bool Widget::onProcessMessage(Message* msg)
       break;
     }
 
+    case kTouchCancelMessage:
+      setSelected(false);
+      if (hasCapture())
+        releaseMouse();
+      invalidate();
+      return true;
+
     case kMouseDownMessage:
     case kMouseUpMessage:
     case kMouseMoveMessage:
     case kMouseWheelMessage:
+    case kTouchMagnifyMessage:
       // Propagate the message to the parent.
       if (parent() != NULL)
         return parent()->sendMessage(msg);

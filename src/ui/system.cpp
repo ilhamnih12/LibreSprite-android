@@ -42,6 +42,18 @@ static int mouse_scares = 0;
 
 static void update_mouse_overlay(Cursor* cursor)
 {
+#if defined(ANDROID)
+  // Pure full-touch mode on Android: never render any software mouse cursor overlay.
+  (void)cursor;
+  mouse_cursor = NULL;
+  if (mouse_cursor_overlay) {
+    OverlayManager::instance()->removeOverlay(mouse_cursor_overlay);
+    mouse_cursor_overlay->setSurface(NULL);
+    delete mouse_cursor_overlay;
+    mouse_cursor_overlay = NULL;
+  }
+  return;
+#endif
   mouse_cursor = cursor;
 
   if (mouse_cursor && mouse_scares == 0) {
@@ -68,6 +80,12 @@ static void update_mouse_overlay(Cursor* cursor)
 
 static void update_mouse_cursor()
 {
+#if defined(ANDROID)
+  if (mouse_display)
+    mouse_display->setNativeMouseCursor(she::kNoCursor);
+  update_mouse_overlay(NULL);
+  return;
+#endif
   // Use native cursor when it's possible/available/configured to do so.
 
   she::NativeCursor nativeCursor = she::kNoCursor;

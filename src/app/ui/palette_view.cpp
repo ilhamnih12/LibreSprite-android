@@ -39,6 +39,9 @@
 #include "ui/theme.h"
 #include "ui/view.h"
 
+#include <cmath>
+#include <cstdlib>
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -390,6 +393,18 @@ bool PaletteView::onProcessMessage(Message* msg)
         view->setViewScroll(scroll);
       }
       break;
+    }
+
+    case kTouchMagnifyMessage: {
+      TouchMessage* touchMsg = static_cast<TouchMessage*>(msg);
+      View* view = View::getView(this);
+      if (view && touchMsg->panDelta() != gfx::Point(0, 0)) {
+        view->setViewScroll(view->viewScroll() - touchMsg->panDelta());
+      }
+      if (std::abs(touchMsg->magnification()) >= 0.06) {
+        setBoxSize(m_boxsize + (touchMsg->magnification() > 0.0 ? 1 : -1));
+      }
+      return true;
     }
 
     case kMouseLeaveMessage:

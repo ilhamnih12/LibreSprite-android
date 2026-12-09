@@ -203,9 +203,11 @@ bool ToolBar::onProcessMessage(Message* msg)
         invalidate();
 
         if (!m_currentStrip) {
+#if !defined(ANDROID)
           if (m_hotIndex != NoneIndex && !hasCapture())
             openTipWindow(m_hotIndex, m_hotTool);
           else
+#endif
             closeTipWindow();
         }
 

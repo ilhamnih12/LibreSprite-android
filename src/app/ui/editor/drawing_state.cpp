@@ -212,6 +212,24 @@ bool DrawingState::onKeyUp(Editor* editor, KeyMessage* msg)
   return true;
 }
 
+bool DrawingState::onTouchCancel(Editor* editor)
+{
+  if (m_toolLoop)
+    m_toolLoop->cancel();
+
+  destroyLoopIfCanceled(editor);
+  return true;
+}
+
+bool DrawingState::onTouchMagnify(Editor* editor, ui::TouchMessage* msg)
+{
+  // Immediately rollback any accidental 1-finger stroke before zooming/panning!
+  onTouchCancel(editor);
+  if (editor && editor->getState() && editor->getState().get() != this)
+    return editor->getState()->onTouchMagnify(editor, msg);
+  return true;
+}
+
 bool DrawingState::onUpdateStatusBar(Editor* editor)
 {
   // The status bar is updated by ToolLoopImpl::updateStatusBar()

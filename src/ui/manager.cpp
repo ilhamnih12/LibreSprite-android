@@ -412,7 +412,15 @@ void Manager::generateMessagesFromSheEvents()
 
         handleTouchMagnify(sheEvent.position(),
                            sheEvent.modifiers(),
-                           sheEvent.magnification());
+                           sheEvent.magnification(),
+                           sheEvent.wheelDelta());
+        break;
+      }
+
+      case she::Event::TouchCancel: {
+        m_mouseButtons = kButtonNone;
+        _internal_set_mouse_buttons(m_mouseButtons);
+        handleTouchCancel();
         break;
       }
 
@@ -538,18 +546,47 @@ void Manager::handleMouseWheel(const gfx::Point& mousePos,
 
 void Manager::handleTouchMagnify(const gfx::Point& mousePos,
                                  const KeyModifiers modifiers,
-                                 const double magnification)
+                                 const double magnification,
+                                 const gfx::Point& panDelta)
 {
-  Widget* widget = (capture_widget ? capture_widget: mouse_widget);
+  // Always pick the widget directly under the 2-finger focal point if nothing holds capture
+  Widget* widget = capture_widget;
+  if (!widget) {
+    mouse_widgets_list.clear();
+    broadcastMouseMessage(mouse_widgets_list);
+    for (auto mouseWidget : mouse_widgets_list) {
+      widget = mouseWidget->pick(mousePos);
+      if (widget)
+        break;
+    }
+    if (widget != mouse_widget) {
+      if (!widget)
+        freeMouse();
+      else
+        setMouse(widget);
+    }
+  }
+
   if (widget) {
     Message* msg = new TouchMessage(
       kTouchMagnifyMessage,
       modifiers,
       mousePos,
-      magnification);
+      magnification,
+      panDelta);
 
     msg->addRecipient(widget);
 
+    enqueueMessage(msg);
+  }
+}
+
+void Manager::handleTouchCancel()
+{
+  Widget* dst = (capture_widget ? capture_widget : mouse_widget);
+  if (dst) {
+    Message* msg = new Message(kTouchCancelMessage);
+    msg->addRecipient(dst);
     enqueueMessage(msg);
   }
 }

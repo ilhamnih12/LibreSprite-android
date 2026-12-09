@@ -38,6 +38,7 @@ namespace she {
       KeyDown,
       KeyUp,
       TouchMagnify,
+      TouchCancel,
     };
 
     enum MouseButton {

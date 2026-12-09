@@ -19,6 +19,9 @@
 #include "ui/theme.h"
 #include "ui/view.h"
 
+#include <cmath>
+#include <cstdlib>
+
 namespace ui {
 
 using namespace gfx;
@@ -147,11 +150,38 @@ bool ListBox::onProcessMessage(Message* msg)
       break;
 
     case kMouseDownMessage:
+#if defined(ANDROID)
+      {
+        gfx::Point mousePos = static_cast<MouseMessage*>(msg)->position();
+        m_touchStartPos = mousePos;
+        m_touchLastPos = mousePos;
+        m_touchScrolling = false;
+        captureMouse();
+        return true;
+      }
+#else
       captureMouse();
+#endif
 
     case kMouseMoveMessage:
       if (hasCapture()) {
         gfx::Point mousePos = static_cast<MouseMessage*>(msg)->position();
+#if defined(ANDROID)
+        View* view = View::getView(this);
+        if (!m_touchScrolling) {
+          int slop = 6 * guiscale();
+          if (std::abs(mousePos.x - m_touchStartPos.x) > slop ||
+              std::abs(mousePos.y - m_touchStartPos.y) > slop) {
+            m_touchScrolling = true;
+          }
+        }
+        if (m_touchScrolling && view) {
+          gfx::Point delta = mousePos - m_touchLastPos;
+          m_touchLastPos = mousePos;
+          view->setViewScroll(view->viewScroll() - delta);
+        }
+        return true;
+#else
         int select = getSelectedIndex();
         View* view = View::getView(this);
         bool pick_item = true;
@@ -189,12 +219,32 @@ bool ListBox::onProcessMessage(Message* msg)
         }
 
         return true;
+#endif
       }
       break;
 
     case kMouseUpMessage:
+#if defined(ANDROID)
+      if (hasCapture()) {
+        gfx::Point mousePos = static_cast<MouseMessage*>(msg)->position();
+        bool wasScrolling = m_touchScrolling;
+        m_touchScrolling = false;
+        releaseMouse();
+        if (!wasScrolling) {
+          View* view = View::getView(this);
+          Widget* picked = view ? view->viewport()->pick(mousePos) : pick(mousePos);
+          if (picked && hasChild(picked)) {
+            if (ListItem* pickedItem = dynamic_cast<ListItem*>(picked))
+              selectChild(pickedItem);
+          }
+        }
+        return true;
+      }
+      break;
+#else
       releaseMouse();
       break;
+#endif
 
     case kMouseWheelMessage: {
       View* view = View::getView(this);

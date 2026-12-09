@@ -39,6 +39,12 @@ namespace ui {
     virtual void onSizeHint(SizeHintEvent& ev) override;
     virtual void onChange();
     virtual void onDoubleClickItem();
+#if defined(ANDROID)
+  private:
+    gfx::Point m_touchStartPos;
+    gfx::Point m_touchLastPos;
+    bool m_touchScrolling = false;
+#endif
   };
 
 } // namespace ui

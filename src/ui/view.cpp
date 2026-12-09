@@ -203,6 +203,15 @@ bool View::onProcessMessage(Message* msg)
         invalidateRegion(region);
       }
       break;
+
+    case kTouchMagnifyMessage: {
+      TouchMessage* touchMsg = static_cast<TouchMessage*>(msg);
+      if (touchMsg->panDelta() != gfx::Point(0, 0)) {
+        setViewScroll(viewScroll() - touchMsg->panDelta());
+        return true;
+      }
+      break;
+    }
   }
 
   return Widget::onProcessMessage(msg);

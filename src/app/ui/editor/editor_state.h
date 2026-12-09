@@ -86,6 +86,9 @@ namespace app {
     // Called when the user wants to zoom in/out using a pinch gesture in the trackpad.
     virtual bool onTouchMagnify(Editor* editor, ui::TouchMessage* msg) { return false; }
 
+    // Called when a multi-touch gesture cancels an active single-finger touch interaction.
+    virtual bool onTouchCancel(Editor* editor) { return false; }
+
     // Called when the user moves the mouse wheel over the editor.
     virtual bool onDoubleClick(Editor* editor, ui::MouseMessage* msg) { return false; }
 

@@ -1292,6 +1292,20 @@ bool Editor::onProcessMessage(Message* msg)
       }
       break;
 
+    case kTouchCancelMessage:
+      if (m_sprite) {
+        EditorStatePtr holdState(m_state);
+        bool used = m_state->onTouchCancel(this);
+        if (hasCapture())
+          releaseMouse();
+        App::instance()->activeToolManager()->releaseButtons();
+        m_secondaryButton = false;
+        updateToolLoopModifiersIndicators();
+        updateQuicktool();
+        return used;
+      }
+      break;
+
     case kKeyDownMessage:
       if (m_sprite) {
         EditorStatePtr holdState(m_state);
@@ -1514,9 +1528,10 @@ void Editor::setZoomAndCenterInMouse(const Zoom& zoom,
     padding.x - (screenPos.x-vp.x) + zoom.apply(spritePos.x+zoom.remove(1)/2) + int(zoom.apply(subpixelPos.x)),
     padding.y - (screenPos.y-vp.y) + zoom.apply(spritePos.y+zoom.remove(1)/2) + int(zoom.apply(subpixelPos.y)));
 
+  bool zoomChanged = (m_zoom != zoom);
   setZoom(zoom);
 
-  if ((m_zoom != zoom) || (screenPos != view->viewScroll())) {
+  if (zoomChanged || (scrollPos != view->viewScroll())) {
     updateEditor();
     setEditorScroll(scrollPos);
   }

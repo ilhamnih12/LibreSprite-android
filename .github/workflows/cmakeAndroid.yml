@@ -24,6 +24,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-apk-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   build-android:
     name: Build LibreSprite Mobile APK

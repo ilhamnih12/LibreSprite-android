@@ -130,7 +130,7 @@
       <key command="GotoNextTab" shortcut="Ctrl+PgDn" />
       <key command="GotoPreviousTab" shortcut="Ctrl+PgUp" />
       <!-- Others -->
-      <key command="SwitchColors" shortcut="X" />
+      <key command="SwitchColors" shortcut="X" label="SWAP" />
       <key command="ChangeColor" shortcut="9">
         <param name="target" value="foreground" />
         <param name="change" value="decrement-index" />

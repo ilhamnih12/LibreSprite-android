@@ -38,6 +38,7 @@ namespace ui {
 
     // Touch related messages.
     kTouchMagnifyMessage,
+    kTouchCancelMessage,
 
     // TODO Drag'n'drop messages...
     // k...DndMessage
@@ -72,6 +73,7 @@ namespace ui {
     case kSetCursorMessage: return "SetCursor";
     case kMouseWheelMessage: return "MouseWheel";
     case kTouchMagnifyMessage: return "TouchMagnify";
+    case kTouchCancelMessage: return "TouchCancel";
     case kFirstRegisteredMessage: return "FirstRegistered";
     case kLastRegisteredMessage: return "LastRegistered";
     }

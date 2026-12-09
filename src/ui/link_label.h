@@ -29,6 +29,11 @@ namespace ui {
     virtual void onClick();
 
     std::string m_url;
+#if defined(ANDROID)
+    gfx::Point m_touchStartPos;
+    gfx::Point m_touchLastPos;
+    bool m_touchScrolling = false;
+#endif
   };
 
 } // namespace ui

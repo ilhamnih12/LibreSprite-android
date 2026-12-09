@@ -143,18 +143,22 @@ namespace ui {
     TouchMessage(MessageType type,
                  KeyModifiers modifiers,
                  const gfx::Point& pos,
-                 double magnification)
+                 double magnification,
+                 const gfx::Point& panDelta = gfx::Point(0, 0))
       : Message(type, modifiers),
         m_pos(pos),
-        m_magnification(magnification) {
+        m_magnification(magnification),
+        m_panDelta(panDelta) {
     }
 
     const gfx::Point& position() const { return m_pos; }
     double magnification() const { return m_magnification; }
+    const gfx::Point& panDelta() const { return m_panDelta; }
 
   private:
-    gfx::Point m_pos;           // Mouse position
+    gfx::Point m_pos;           // Touch focal position
     double m_magnification;
+    gfx::Point m_panDelta;
   };
 
   class TimerMessage : public Message {

@@ -25,6 +25,8 @@ namespace app {
     virtual bool onSetCursor(Editor* editor, const gfx::Point& mouseScreenPos) override;
     virtual bool onKeyDown(Editor* editor, ui::KeyMessage* msg) override;
     virtual bool onKeyUp(Editor* editor, ui::KeyMessage* msg) override;
+    virtual bool onTouchMagnify(Editor* editor, ui::TouchMessage* msg) override;
+    virtual bool onTouchCancel(Editor* editor) override;
     virtual bool onUpdateStatusBar(Editor* editor) override;
     virtual void onExposeSpritePixels(const gfx::Region& rgn) override;
 

@@ -7,13 +7,13 @@
 
 #pragma once
 
-#include "app/ui/editor/editor_state.h"
+#include "app/ui/editor/state_with_wheel_behavior.h"
 #include "gfx/point.h"
 #include "render/zoom.h"
 
 namespace app {
 
-  class ZoomingState : public EditorState {
+  class ZoomingState : public StateWithWheelBehavior {
   public:
     ZoomingState();
     virtual ~ZoomingState();

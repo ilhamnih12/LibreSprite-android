@@ -21,6 +21,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #define ISEARCH_KEYPRESS_INTERVAL_MSECS 500
@@ -115,11 +117,39 @@ bool FileList::onProcessMessage(Message* msg)
   switch (msg->type()) {
 
     case kMouseDownMessage:
+#if defined(ANDROID)
+      {
+        MouseMessage* mouseMsg = static_cast<MouseMessage*>(msg);
+        m_touchStartPos = mouseMsg->position();
+        m_touchLastPos = m_touchStartPos;
+        m_touchScrolling = false;
+        captureMouse();
+        return true;
+      }
+#else
       captureMouse();
+#endif
 
     case kMouseMoveMessage:
       if (hasCapture()) {
         MouseMessage* mouseMsg = static_cast<MouseMessage*>(msg);
+#if defined(ANDROID)
+        gfx::Point pos = mouseMsg->position();
+        View* view = View::getView(this);
+        if (!m_touchScrolling) {
+          int slop = 6 * guiscale();
+          if (std::abs(pos.x - m_touchStartPos.x) > slop ||
+              std::abs(pos.y - m_touchStartPos.y) > slop) {
+            m_touchScrolling = true;
+          }
+        }
+        if (m_touchScrolling && view) {
+          gfx::Point delta = pos - m_touchLastPos;
+          m_touchLastPos = pos;
+          view->setViewScroll(view->viewScroll() - delta);
+        }
+        return true;
+#else
         int th = textHeight();
         int y = bounds().y;
         IFileItem* old_selected = m_selected;
@@ -152,12 +182,53 @@ bool FileList::onProcessMessage(Message* msg)
           // Emit "FileSelected" event.
           onFileSelected();
         }
+#endif
       }
       break;
 
     case kMouseUpMessage:
       if (hasCapture()) {
+#if defined(ANDROID)
+        MouseMessage* mouseMsg = static_cast<MouseMessage*>(msg);
+        bool wasScrolling = m_touchScrolling;
+        m_touchScrolling = false;
         releaseMouse();
+
+        if (!wasScrolling) {
+          int y = bounds().y;
+          IFileItem* tapped = nullptr;
+          for (IFileItem* fi : m_list) {
+            gfx::Size itemSize = getFileItemSize(fi);
+            if (mouseMsg->position().y >= y &&
+                mouseMsg->position().y < y + itemSize.h) {
+              tapped = fi;
+              break;
+            }
+            y += itemSize.h;
+          }
+
+          if (tapped) {
+            if (tapped->isBrowsable()) {
+              setCurrentFolder(tapped);
+              return true;
+            }
+            if (tapped == m_selected && !tapped->isFolder()) {
+              onFileAccepted();
+              return true;
+            }
+            if (m_selected != tapped) {
+              m_selected = tapped;
+              makeSelectedFileitemVisible();
+              generatePreviewOfSelectedItem();
+              invalidate();
+              onFileSelected();
+            }
+          }
+        }
+        return true;
+#else
+        releaseMouse();
+#endif
       }
       break;
 
@@ -286,6 +357,9 @@ bool FileList::onProcessMessage(Message* msg)
     }
 
     case kDoubleClickMessage:
+#if defined(ANDROID)
+      return true;
+#else
       if (m_selected) {
         if (m_selected->isBrowsable()) {
           setCurrentFolder(m_selected);
@@ -297,6 +371,7 @@ bool FileList::onProcessMessage(Message* msg)
         }
       }
       break;
+#endif
 
   }
 

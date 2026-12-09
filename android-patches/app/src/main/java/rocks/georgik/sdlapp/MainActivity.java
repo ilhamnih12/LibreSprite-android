@@ -623,6 +623,8 @@ public class MainActivity extends Activity {
                                                int naxes, int nhats, int nballs);
     public static native int nativeRemoveJoystick(int device_id);
     public static native String nativeGetHint(String name);
+    public static native void onNativeTouchAction(int action, int button, float x, float y, float pressure, int isPen);
+    public static native void onNativePanZoom(float focusX, float focusY, float panDX, float panDY, float magnification);
     public static native void onNativePinchZoom(float x, float y, float magnification);
     public static native void onNativeQuickAction(int action);
 
@@ -1516,9 +1518,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
                 action = event.getActionMasked();
                 switch (action) {
                     case MotionEvent.ACTION_HOVER_MOVE:
-                        x = event.getX(0);
-                        y = event.getY(0);
-                        MainActivity.onNativeMouse(0, action, x, y);
+                        // Pure full-touch mode: suppress hover cursor events completely
                         return true;
                     default:
                         break;
@@ -1533,299 +1533,251 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         return false;
     }
 
-    class Touch {
-        int fingerId, deviceId;
-        float x, y, pressure;
-        int action;
-    }
-    Queue<Touch> touches = new LinkedList<>();
+    static final int TOUCH_ACTION_DOWN = 0;
+    static final int TOUCH_ACTION_MOVE = 1;
+    static final int TOUCH_ACTION_UP = 2;
+    static final int TOUCH_ACTION_CANCEL = 3;
 
-    // Grace window (~75ms) before committing a 1-finger stroke so 2-finger
-    // pinch/pan or 2/3-finger tap (Undo/Redo) never leaves ghost pixels!
-    static final long SINGLE_TOUCH_GRACE_MS = 75;
+    class PendingTouch {
+        int action;
+        float x, y, pressure;
+    }
+    Queue<PendingTouch> pendingTouches = new LinkedList<>();
+
+    // Grace window (~95ms) + DPI-scaled slop before committing a 1-finger stroke,
+    // plus transactional stroke rollback (TOUCH_ACTION_CANCEL) whenever a 2nd finger
+    // lands — guaranteeing pinch-zoom & 2-finger pan NEVER draw on the canvas!
+    static final long SINGLE_TOUCH_GRACE_MS = 95;
     static final long MULTI_TAP_MAX_DURATION_MS = 260;
-    static final float MULTI_TAP_SLOP_PX = 36.0f;
 
     long beginTouchTime;
-    Handler touchHandler = new Handler();
+    Handler touchHandler = new Handler(Looper.getMainLooper());
 
-    boolean dragging;
+    boolean primaryTouchCommitted;
+    boolean pinchPanActive;
     boolean suppressPrimaryUntilAllUp;
     int maxGesturePointers;
     long multiGestureStartTime;
     float multiGestureMaxMovePx;
     float gestureInitialCenterX, gestureInitialCenterY;
+    double gestureInitialPinchDist;
     double lastPinchDistance;
-    float lastDragX, lastDragY;
+    float lastMidX, lastMidY;
 
-    void addTouch(MotionEvent event) {
-        Touch touch = new Touch();
-        touch.deviceId = event.getDeviceId();
-        touch.x = event.getX(0) / mWidth;
-        touch.y = event.getY(0) / mHeight;
-        touch.pressure = Math.min(1.0f, Math.max(0.05f, event.getPressure(0)));
-        touch.fingerId = event.getPointerId(0);
-        touch.action = event.getActionMasked();
-        touches.add(touch);
+    float dpToPx(float dp) {
+        float density = getResources().getDisplayMetrics().density;
+        return dp * (density > 0.0f ? density : 2.5f);
     }
 
-    void beginTouch(MotionEvent event) {
+    void bufferSingleTouch(int touchAction, MotionEvent event) {
+        PendingTouch pt = new PendingTouch();
+        pt.action = touchAction;
+        pt.x = event.getX(0);
+        pt.y = event.getY(0);
+        pt.pressure = Math.min(1.0f, Math.max(0.05f, event.getPressure(0)));
+        pendingTouches.add(pt);
+    }
+
+    void beginSingleTouch(MotionEvent event) {
         beginTouchTime = System.currentTimeMillis();
+        primaryTouchCommitted = false;
+        pinchPanActive = false;
         suppressPrimaryUntilAllUp = false;
         maxGesturePointers = 1;
+        multiGestureStartTime = 0;
         multiGestureMaxMovePx = 0.0f;
-        touches.clear();
-        addTouch(event);
+        pendingTouches.clear();
+        bufferSingleTouch(TOUCH_ACTION_DOWN, event);
         touchHandler.removeCallbacksAndMessages(null);
-        touchHandler.postDelayed(() -> {flushTouch();}, SINGLE_TOUCH_GRACE_MS);
+        touchHandler.postDelayed(this::flushPendingTouches, SINGLE_TOUCH_GRACE_MS);
     }
 
-    void flushTouch() {
-        if (!cancelTouch())
+    void flushPendingTouches() {
+        if (beginTouchTime == 0)
             return;
-        while (!touches.isEmpty()) {
-            Touch touch = touches.remove();
-            MainActivity.onNativeTouch(touch.deviceId, touch.fingerId, touch.action, touch.x, touch.y, touch.pressure);
-        }
-    }
-
-    boolean cancelTouch() {
-        if (touchHandler == null || beginTouchTime == 0)
-            return false;
         touchHandler.removeCallbacksAndMessages(null);
         beginTouchTime = 0;
-        return true;
-    }
-
-    void updateDragCenter(MotionEvent event) {
-        lastDragX = (event.getX(0) + event.getX(1)) * 0.5f;
-        lastDragY = (event.getY(0) + event.getY(1)) * 0.5f;
-    }
-
-    void stopDrag(MotionEvent event) {
-        if (!dragging)
-            return;
-        dragging = false;
-        MainActivity.onNativeMouse(2, MotionEvent.ACTION_UP, lastDragX, lastDragY);
-        MainActivity.onNativeMouse(0, MotionEvent.ACTION_MOVE, mWidth * 10, mHeight * 10);
-    }
-
-    void startDrag(MotionEvent event) {
-        if (dragging || event.getPointerCount() < 2)
-            return;
-        // Discard any buffered single-finger down/moves so no stray brush dot appears
-        if (cancelTouch()) {
-            touches.clear();
+        while (!pendingTouches.isEmpty()) {
+            PendingTouch pt = pendingTouches.remove();
+            if (pt.action == TOUCH_ACTION_DOWN) {
+                primaryTouchCommitted = true;
+            }
+            MainActivity.onNativeTouchAction(pt.action, 1, pt.x, pt.y, pt.pressure, 0);
         }
-        suppressPrimaryUntilAllUp = true;
-        dragging = true;
-        updateDragCenter(event);
-        gestureInitialCenterX = lastDragX;
-        gestureInitialCenterY = lastDragY;
-        multiGestureStartTime = System.currentTimeMillis();
-        float dx = event.getX(0) - event.getX(1);
-        float dy = event.getY(0) - event.getY(1);
-        lastPinchDistance = Math.hypot(dx, dy);
-        // ButtonState=2 (SDL_BUTTON_MMASK / Middle button) pans the canvas smoothly
-        MainActivity.onNativeMouse(2, MotionEvent.ACTION_DOWN, lastDragX, lastDragY);
     }
 
-    void updateDrag(MotionEvent event) {
+    void abortSingleTouch() {
+        if (touchHandler != null) {
+            touchHandler.removeCallbacksAndMessages(null);
+        }
+        beginTouchTime = 0;
+        pendingTouches.clear();
+        if (primaryTouchCommitted) {
+            primaryTouchCommitted = false;
+            MainActivity.onNativeTouchAction(TOUCH_ACTION_CANCEL, 1, 0.0f, 0.0f, 0.0f, 0);
+        }
+    }
+
+    void handleMultiFinger(MotionEvent event) {
+        suppressPrimaryUntilAllUp = true;
+        abortSingleTouch();
+
         int count = event.getPointerCount();
         if (count > maxGesturePointers) {
             maxGesturePointers = count;
-            if (count >= 3 && multiGestureStartTime == 0) {
-                multiGestureStartTime = System.currentTimeMillis();
-            }
+        }
+        if (multiGestureStartTime == 0) {
+            multiGestureStartTime = System.currentTimeMillis();
         }
 
-        boolean enabled = (count == 2);
-        if (enabled != dragging) {
-            if (!enabled) {
-                stopDrag(event);
-            } else {
-                startDrag(event);
+        if (count != 2) {
+            pinchPanActive = false;
+            return;
+        }
+
+        float midX = (event.getX(0) + event.getX(1)) * 0.5f;
+        float midY = (event.getY(0) + event.getY(1)) * 0.5f;
+        double dist = Math.hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1));
+
+        if (!pinchPanActive) {
+            pinchPanActive = true;
+            lastMidX = midX;
+            lastMidY = midY;
+            lastPinchDistance = dist;
+            if (gestureInitialPinchDist == 0.0) {
+                gestureInitialCenterX = midX;
+                gestureInitialCenterY = midY;
+                gestureInitialPinchDist = dist;
             }
             return;
         }
 
-        if (enabled) {
-            float prevCenterX = lastDragX;
-            float prevCenterY = lastDragY;
-            updateDragCenter(event);
+        float panDX = midX - lastMidX;
+        float panDY = midY - lastMidY;
+        lastMidX = midX;
+        lastMidY = midY;
 
-            float moveFromInitial = (float) Math.hypot(
-                    lastDragX - gestureInitialCenterX,
-                    lastDragY - gestureInitialCenterY);
-            if (moveFromInitial > multiGestureMaxMovePx) {
-                multiGestureMaxMovePx = moveFromInitial;
-            }
+        float centerTravel = (float) Math.hypot(midX - gestureInitialCenterX, midY - gestureInitialCenterY);
+        float pinchTravel = (float) Math.abs(dist - gestureInitialPinchDist);
+        multiGestureMaxMovePx = Math.max(multiGestureMaxMovePx, Math.max(centerTravel, pinchTravel));
 
-            // Smooth 2-finger pan
-            if (Math.hypot(lastDragX - prevCenterX, lastDragY - prevCenterY) >= 0.5) {
-                MainActivity.onNativeMouse(2, MotionEvent.ACTION_MOVE, lastDragX, lastDragY);
-            }
+        double mag = 0.0;
+        if (lastPinchDistance > 12.0 && dist > 12.0) {
+            mag = (dist / lastPinchDistance) - 1.0;
+            lastPinchDistance = dist;
+        } else if (dist > 12.0) {
+            lastPinchDistance = dist;
+        }
 
-            // Smooth continuous pinch-to-zoom via native she::Event::TouchMagnify
-            float dx = event.getX(0) - event.getX(1);
-            float dy = event.getY(0) - event.getY(1);
-            double dist = Math.hypot(dx, dy);
-            if (lastPinchDistance > 8.0 && dist > 8.0) {
-                double ratio = dist / lastPinchDistance;
-                double mag = ratio - 1.0;
-                if (Math.abs(dist - lastPinchDistance) > MULTI_TAP_SLOP_PX * 0.5) {
-                    multiGestureMaxMovePx = Math.max(multiGestureMaxMovePx, MULTI_TAP_SLOP_PX * 2.0f);
-                }
-                if (Math.abs(mag) >= 0.012) {
-                    lastPinchDistance = dist;
-                    MainActivity.onNativePinchZoom(lastDragX, lastDragY, (float) mag);
-                }
-            } else if (dist > 8.0) {
-                lastPinchDistance = dist;
-            }
-        } else if (count >= 3) {
-            suppressPrimaryUntilAllUp = true;
-            if (cancelTouch()) {
-                touches.clear();
-            }
+        if (Math.abs(panDX) >= 0.25f || Math.abs(panDY) >= 0.25f || Math.abs(mag) >= 0.002) {
+            MainActivity.onNativePanZoom(midX, midY, panDX, panDY, (float) mag);
         }
     }
 
-    // Touch events
+    // Touch events (100% Pure Full-Touch Pipeline — Zero Cursor)
     @Override
     public boolean onTouch(View v, MotionEvent event) {
-        /* Ref: http://developer.android.com/training/gestures/multi.html */
-        final int touchDevId = event.getDeviceId();
         final int pointerCount = event.getPointerCount();
-        int action = event.getActionMasked();
-        int pointerFingerId;
-        int mouseButton;
-        int i = -1;
-        float x,y,p;
+        final int action = event.getActionMasked();
 
-        // Hardware Mouse or Active Stylus / S-Pen support
-        boolean isMouse = (event.getSource() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE;
         boolean isStylus = (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) ||
                            (event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER);
 
-        if (isMouse) {
-            stopDrag(event);
-            cancelTouch();
-            touches.clear();
-            try {
-                mouseButton = event.getButtonState();
-            } catch (Exception e) {
-                mouseButton = 1;
-            }
-            MainActivity.onNativeMouse(mouseButton, action, event.getX(0), event.getY(0));
-            return true;
-        }
-
         if (isStylus && pointerCount == 1) {
-            stopDrag(event);
-            cancelTouch();
-            touches.clear();
-            int btnState = event.getButtonState();
-            // Stylus barrel button or eraser tip -> Right Click (Eyedropper / Background color)
-            if ((btnState & MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 ||
-                event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) {
-                MainActivity.onNativeMouse(4, action, event.getX(0), event.getY(0));
-                return true;
+            pinchPanActive = false;
+            suppressPrimaryUntilAllUp = false;
+            abortSingleTouch();
+
+            int isPen = (event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) ? 2 : 1;
+            int btn = ((event.getButtonState() & MotionEvent.BUTTON_STYLUS_PRIMARY) != 0) ? 2 : 1;
+            float p = Math.min(1.0f, Math.max(0.02f, event.getPressure(0)));
+
+            int nativeAction = -1;
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:   nativeAction = TOUCH_ACTION_DOWN; break;
+                case MotionEvent.ACTION_MOVE:   nativeAction = TOUCH_ACTION_MOVE; break;
+                case MotionEvent.ACTION_UP:     nativeAction = TOUCH_ACTION_UP; break;
+                case MotionEvent.ACTION_CANCEL: nativeAction = TOUCH_ACTION_CANCEL; break;
+                default: break;
             }
-            pointerFingerId = event.getPointerId(0);
-            x = event.getX(0) / mWidth;
-            y = event.getY(0) / mHeight;
-            p = Math.min(1.0f, Math.max(0.02f, event.getPressure(0)));
-            MainActivity.onNativeTouch(touchDevId, pointerFingerId, action, x, y, p);
+            if (nativeAction >= 0) {
+                MainActivity.onNativeTouchAction(nativeAction, btn, event.getX(0), event.getY(0), p, isPen);
+            }
             return true;
         }
 
-        switch(action) {
-            case MotionEvent.ACTION_MOVE:
-                if (pointerCount == 1 && !suppressPrimaryUntilAllUp) {
-                    if (beginTouchTime != 0) {
-                        addTouch(event);
-                        // Flush immediately if user clearly started dragging with 1 finger
-                        if (!touches.isEmpty()) {
-                            Touch first = touches.peek();
-                            float movePx = (float) Math.hypot(
-                                    (event.getX(0) / mWidth - first.x) * mWidth,
-                                    (event.getY(0) / mHeight - first.y) * mHeight);
-                            if (movePx > 14.0f) {
-                                flushTouch();
-                            }
-                        }
-                        break;
-                    }
-                    flushTouch();
-                    i = 0;
-                    pointerFingerId = event.getPointerId(i);
-                    x = event.getX(i) / mWidth;
-                    y = event.getY(i) / mHeight;
-                    p = Math.min(1.0f, Math.max(0.05f, event.getPressure(i)));
-                    MainActivity.onNativeTouch(touchDevId, pointerFingerId, action, x, y, p);
-                } else {
-                    if (cancelTouch()) {
-                        touches.clear();
-                    }
-                    updateDrag(event);
-                }
-                break;
-
+        switch (action) {
             case MotionEvent.ACTION_DOWN:
-                beginTouch(event);
+                gestureInitialPinchDist = 0.0;
+                beginSingleTouch(event);
                 break;
 
             case MotionEvent.ACTION_POINTER_DOWN:
-                suppressPrimaryUntilAllUp = true;
-                if (cancelTouch()) {
-                    touches.clear();
+                handleMultiFinger(event);
+                break;
+
+            case MotionEvent.ACTION_MOVE:
+                if (pointerCount == 1 && !suppressPrimaryUntilAllUp) {
+                    if (beginTouchTime != 0) {
+                        bufferSingleTouch(TOUCH_ACTION_MOVE, event);
+                        if (!pendingTouches.isEmpty()) {
+                            PendingTouch first = pendingTouches.peek();
+                            float movePx = (float) Math.hypot(event.getX(0) - first.x, event.getY(0) - first.y);
+                            if (movePx > dpToPx(16.0f)) {
+                                flushPendingTouches();
+                            }
+                        }
+                    } else if (primaryTouchCommitted) {
+                        float p = Math.min(1.0f, Math.max(0.05f, event.getPressure(0)));
+                        MainActivity.onNativeTouchAction(TOUCH_ACTION_MOVE, 1, event.getX(0), event.getY(0), p, 0);
+                    }
+                } else {
+                    handleMultiFinger(event);
                 }
-                updateDrag(event);
                 break;
 
             case MotionEvent.ACTION_POINTER_UP:
-                updateDrag(event);
+                pinchPanActive = false;
                 break;
 
             case MotionEvent.ACTION_UP:
-                stopDrag(event);
+                pinchPanActive = false;
                 if (suppressPrimaryUntilAllUp) {
-                    // Check quick multi-finger tap gestures:
-                    // 2-Finger Tap -> Undo (Ctrl+Z)
-                    // 3-Finger Tap -> Redo (Ctrl+R)
                     long elapsed = System.currentTimeMillis() - multiGestureStartTime;
                     if (multiGestureStartTime > 0 &&
                         elapsed <= MULTI_TAP_MAX_DURATION_MS &&
-                        multiGestureMaxMovePx <= MULTI_TAP_SLOP_PX) {
+                        multiGestureMaxMovePx <= dpToPx(18.0f)) {
                         if (maxGesturePointers == 2) {
-                            MainActivity.onNativeQuickAction(1); // Undo
+                            MainActivity.onNativeQuickAction(1); // 2-Finger Tap -> Undo
                         } else if (maxGesturePointers >= 3) {
-                            MainActivity.onNativeQuickAction(2); // Redo
+                            MainActivity.onNativeQuickAction(2); // 3-Finger Tap -> Redo
                         }
                     }
                     suppressPrimaryUntilAllUp = false;
+                    primaryTouchCommitted = false;
                     maxGesturePointers = 0;
                     multiGestureStartTime = 0;
-                    touches.clear();
-                    cancelTouch();
+                    gestureInitialPinchDist = 0.0;
+                    pendingTouches.clear();
+                    touchHandler.removeCallbacksAndMessages(null);
+                    beginTouchTime = 0;
                     break;
                 }
-                flushTouch();
-                i = 0;
-                pointerFingerId = event.getPointerId(i);
-                x = event.getX(i) / mWidth;
-                y = event.getY(i) / mHeight;
-                p = Math.min(1.0f, event.getPressure(i));
-                MainActivity.onNativeTouch(touchDevId, pointerFingerId, action, x, y, p);
+
+                flushPendingTouches();
+                if (primaryTouchCommitted) {
+                    primaryTouchCommitted = false;
+                    MainActivity.onNativeTouchAction(TOUCH_ACTION_UP, 1, event.getX(0), event.getY(0), 0.0f, 0);
+                }
                 break;
 
             case MotionEvent.ACTION_CANCEL:
-                stopDrag(event);
+                pinchPanActive = false;
                 suppressPrimaryUntilAllUp = false;
                 maxGesturePointers = 0;
-                touches.clear();
-                cancelTouch();
+                multiGestureStartTime = 0;
+                gestureInitialPinchDist = 0.0;
+                abortSingleTouch();
                 break;
 
             default:
@@ -1833,7 +1785,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         }
 
         return true;
-   }
+    }
 
     // Sensor events
     public void enableSensor(int sensortype, boolean enabled) {

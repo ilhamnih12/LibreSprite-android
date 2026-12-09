@@ -21,6 +21,10 @@
 #include "doc/palette.h"
 #include "ui/message.h"
 #include "ui/theme.h"
+#include "ui/view.h"
+
+#include <cmath>
+#include <cstdlib>
 
 namespace app {
 
@@ -180,11 +184,29 @@ bool StateWithWheelBehavior::onMouseWheel(Editor* editor, MouseMessage* msg)
 
 bool StateWithWheelBehavior::onTouchMagnify(Editor* editor, ui::TouchMessage* msg)
 {
-  render::Zoom zoom = editor->zoom();
-  zoom = render::Zoom::fromScale(
-    zoom.internalScale() + zoom.internalScale() * msg->magnification());
+  View* view = View::getView(editor);
+  if (view && msg->panDelta() != gfx::Point(0, 0)) {
+    editor->setEditorScroll(view->viewScroll() - msg->panDelta());
+  }
 
-  setZoom(editor, zoom, msg->position());
+  if (std::abs(msg->magnification()) > 1e-6) {
+    render::Zoom oldZoom = editor->zoom();
+    double newScale = oldZoom.internalScale() * (1.0 + msg->magnification());
+    newScale = MID(1.0 / 64.0, newScale, 64.0);
+    render::Zoom zoom = render::Zoom::fromScale(newScale);
+
+    if (zoom != oldZoom) {
+#if defined(ANDROID)
+      editor->setZoomAndCenterInMouse(
+        zoom, msg->position(), Editor::ZoomBehavior::MOUSE);
+#else
+      setZoom(editor, zoom, msg->position());
+#endif
+    }
+    else {
+      editor->setZoom(zoom);
+    }
+  }
   return true;
 }
 

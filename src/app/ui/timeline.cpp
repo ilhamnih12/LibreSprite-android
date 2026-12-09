@@ -885,6 +885,16 @@ bool Timeline::onProcessMessage(Message* msg)
       }
       break;
 
+    case kTouchMagnifyMessage:
+      if (m_document) {
+        TouchMessage* touchMsg = static_cast<TouchMessage*>(msg);
+        if (touchMsg->panDelta() != gfx::Point(0, 0)) {
+          setViewScroll(viewScroll() - touchMsg->panDelta());
+          return true;
+        }
+      }
+      break;
+
     case kSetCursorMessage:
       if (m_document) {
         setCursor(msg, m_hot);

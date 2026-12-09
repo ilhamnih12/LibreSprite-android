@@ -299,26 +299,193 @@ namespace she {
 }
 
 #if defined(ANDROID)
+#include <cmath>
 #include <jni.h>
 #include <mutex>
 static std::mutex g_androidEventMutex;
 static std::deque<she::Event> g_androidPendingEvents;
+static float g_androidPanRemX = 0.0f;
+static float g_androidPanRemY = 0.0f;
+static bool g_androidHasPointer = false;
+static std::chrono::steady_clock::time_point g_androidLastTapTime{};
+static gfx::Point g_androidLastTapPos{-10000, -10000};
+
+static she::Event::MouseButton androidButtonToShe(jint button)
+{
+  switch (button) {
+    case 2: return she::Event::RightButton;
+    case 3: return she::Event::MiddleButton;
+    default: return she::Event::LeftButton;
+  }
+}
+
+static she::PointerType androidPointerTypeToShe(jint isPen)
+{
+  if (isPen == 2)
+    return she::PointerType::Eraser;
+  if (isPen == 1)
+    return she::PointerType::Pen;
+  return she::PointerType::Mouse;
+}
 
 extern "C" JNIEXPORT void JNICALL
-Java_rocks_georgik_sdlapp_MainActivity_onNativePinchZoom(
-    JNIEnv*, jclass, jfloat x, jfloat y, jfloat magnification)
+Java_rocks_georgik_sdlapp_MainActivity_onNativeTouchAction(
+    JNIEnv*, jclass, jint action, jint button, jfloat x, jfloat y, jfloat pressure, jint isPen)
 {
   if (!she::unique_display || she::unique_display->scale() <= 0)
     return;
+
+  const int scale = she::unique_display->scale();
+  const gfx::Point pos{ int(x) / scale, int(y) / scale };
+  const she::Event::MouseButton sheBtn = androidButtonToShe(button);
+  const she::PointerType pType = androidPointerTypeToShe(isPen);
+  const double normPressure = (isPen > 0) ? std::max<double>(pressure, 0.01) : 1.0;
+
+  std::lock_guard<std::mutex> lock(g_androidEventMutex);
+
+  if (action == 0) { // TOUCH_DOWN
+    g_androidPanRemX = 0.0f;
+    g_androidPanRemY = 0.0f;
+    penPressure = (isPen > 0) ? std::max<float>(pressure, 0.01f) : 0.0f;
+
+    if (!g_androidHasPointer) {
+      g_androidHasPointer = true;
+      she::Event enterEv;
+      enterEv.setType(she::Event::MouseEnter);
+      enterEv.setPosition(pos);
+      g_androidPendingEvents.push_back(enterEv);
+    }
+
+    she::Event moveEv;
+    moveEv.setType(she::Event::MouseMove);
+    moveEv.setPosition(pos);
+    moveEv.setModifiers(getSheModifiers());
+    moveEv.setPointerType(pType);
+    moveEv.setPressure(normPressure);
+    g_androidPendingEvents.push_back(moveEv);
+
+    she::Event downEv;
+    downEv.setType(she::Event::MouseDown);
+    downEv.setPosition(pos);
+    downEv.setButton(sheBtn);
+    downEv.setModifiers(getSheModifiers());
+    downEv.setPointerType(pType);
+    downEv.setPressure(normPressure);
+    g_androidPendingEvents.push_back(downEv);
+  }
+  else if (action == 1) { // TOUCH_MOVE
+    penPressure = (isPen > 0) ? std::max<float>(pressure, 0.01f) : 0.0f;
+
+    she::Event moveEv;
+    moveEv.setType(she::Event::MouseMove);
+    moveEv.setPosition(pos);
+    moveEv.setModifiers(getSheModifiers());
+    moveEv.setPointerType(pType);
+    moveEv.setPressure(normPressure);
+    g_androidPendingEvents.push_back(moveEv);
+  }
+  else if (action == 2) { // TOUCH_UP
+    penPressure = 0.0f;
+
+    she::Event moveEv;
+    moveEv.setType(she::Event::MouseMove);
+    moveEv.setPosition(pos);
+    moveEv.setModifiers(getSheModifiers());
+    moveEv.setPointerType(pType);
+    moveEv.setPressure(0.0);
+    g_androidPendingEvents.push_back(moveEv);
+
+    she::Event upEv;
+    upEv.setType(she::Event::MouseUp);
+    upEv.setPosition(pos);
+    upEv.setButton(sheBtn);
+    upEv.setModifiers(getSheModifiers());
+    upEv.setPointerType(pType);
+    upEv.setPressure(0.0);
+    g_androidPendingEvents.push_back(upEv);
+
+    if (sheBtn == she::Event::LeftButton) {
+      using namespace std::chrono_literals;
+      auto now = std::chrono::steady_clock::now();
+      auto elapsed = now - g_androidLastTapTime;
+      int dx = pos.x - g_androidLastTapPos.x;
+      int dy = pos.y - g_androidLastTapPos.y;
+      if (elapsed < 280ms && (dx * dx + dy * dy) <= (18 * 18)) {
+        she::Event dblEv;
+        dblEv.setType(she::Event::MouseDoubleClick);
+        dblEv.setPosition(pos);
+        dblEv.setButton(sheBtn);
+        dblEv.setModifiers(getSheModifiers());
+        dblEv.setPointerType(pType);
+        g_androidPendingEvents.push_back(dblEv);
+        g_androidLastTapTime = std::chrono::steady_clock::time_point{};
+      }
+      else {
+        g_androidLastTapTime = now;
+        g_androidLastTapPos = pos;
+      }
+    }
+  }
+  else if (action == 3) { // TOUCH_CANCEL
+    penPressure = 0.0f;
+    g_androidPanRemX = 0.0f;
+    g_androidPanRemY = 0.0f;
+    she::Event cancelEv;
+    cancelEv.setType(she::Event::TouchCancel);
+    g_androidPendingEvents.push_back(cancelEv);
+  }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_rocks_georgik_sdlapp_MainActivity_onNativePanZoom(
+    JNIEnv*, jclass, jfloat focusX, jfloat focusY, jfloat panDX, jfloat panDY, jfloat magnification)
+{
+  if (!she::unique_display || she::unique_display->scale() <= 0)
+    return;
+
+  const float scale = static_cast<float>(she::unique_display->scale());
+  const gfx::Point focusPos{
+    int(focusX) / she::unique_display->scale(),
+    int(focusY) / she::unique_display->scale()
+  };
+
+  std::lock_guard<std::mutex> lock(g_androidEventMutex);
+
+  float totalPanX = g_androidPanRemX + (panDX / scale);
+  float totalPanY = g_androidPanRemY + (panDY / scale);
+  int stepPanX = static_cast<int>(totalPanX);
+  int stepPanY = static_cast<int>(totalPanY);
+  g_androidPanRemX = totalPanX - static_cast<float>(stepPanX);
+  g_androidPanRemY = totalPanY - static_cast<float>(stepPanY);
+
+  if (stepPanX == 0 && stepPanY == 0 && std::fabs(magnification) < 1e-5f)
+    return;
+
+  // Coalesce consecutive TouchMagnify events in queue to prevent lag on 120Hz screens
+  if (!g_androidPendingEvents.empty() &&
+      g_androidPendingEvents.back().type() == she::Event::TouchMagnify) {
+    she::Event& prev = g_androidPendingEvents.back();
+    prev.setPosition(focusPos);
+    prev.setWheelDelta(prev.wheelDelta() + gfx::Point(stepPanX, stepPanY));
+    double combinedMag = (1.0 + prev.magnification()) * (1.0 + static_cast<double>(magnification)) - 1.0;
+    prev.setMagnification(combinedMag);
+    return;
+  }
+
   she::Event ev;
   ev.setType(she::Event::TouchMagnify);
-  ev.setPosition({
-    int(x) / she::unique_display->scale(),
-    int(y) / she::unique_display->scale()
-  });
+  ev.setPosition(focusPos);
+  ev.setWheelDelta({ stepPanX, stepPanY });
   ev.setMagnification(static_cast<double>(magnification));
-  std::lock_guard<std::mutex> lock(g_androidEventMutex);
+  ev.setModifiers(getSheModifiers());
   g_androidPendingEvents.push_back(ev);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_rocks_georgik_sdlapp_MainActivity_onNativePinchZoom(
+    JNIEnv* env, jclass cls, jfloat x, jfloat y, jfloat magnification)
+{
+  Java_rocks_georgik_sdlapp_MainActivity_onNativePanZoom(env, cls, x, y, 0.0f, 0.0f, magnification);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -1067,12 +1234,18 @@ int main(const int argc, char* argv[]) {
 #if defined(ANDROID)
   // Ensure Android Back button events are delivered rather than prematurely exiting.
   SDL_SetHint("SDL_ANDROID_TRAP_BACK_BUTTON", "1");
+  // Pure full-touch pipeline: prevent SDL2 from synthesizing mouse/cursor events from touch!
+  SDL_SetHint("SDL_TOUCH_MOUSE_EVENTS", "0");
+  SDL_SetHint("SDL_MOUSE_TOUCH_EVENTS", "0");
 #endif
 
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
     std::cerr << "Critical: Could not initialize SDL2. Aborting." << std::endl;
     return -1;
   }
+#if defined(ANDROID)
+  SDL_ShowCursor(SDL_DISABLE);
+#endif
   if (!IMG_Init(-1)) {
     std::cerr << "Critical: Could not initialize SDL2_image (" << IMG_GetError() << "). Aborting." << std::endl;
     return -2;
